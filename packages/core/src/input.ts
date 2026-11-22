@@ -62,7 +62,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     if (zooming) {
       /* A pinch arrives as small steps, a wheel notch as a large one. The cap keeps a notch from jumping. */
       const step = Math.max(-50, Math.min(50, dy));
-      engine.zoomAtPoint(engine.getCamera().z * Math.exp(-step * engine.input.zoomSpeed), e.clientX - r.left, e.clientY - r.top);
+      engine.zoomGlide(engine.getZoomGoal() * Math.exp(-step * engine.input.zoomSpeed), e.clientX - r.left, e.clientY - r.top);
       return;
     }
     if (e.shiftKey && dx === 0) [dx, dy] = [dy, 0];

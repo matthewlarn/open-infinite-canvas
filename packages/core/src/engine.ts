@@ -11,6 +11,11 @@ import { DEFAULT_INPUT, DEFAULT_LOD, type Camera, type FrameSpec, type InputConf
 /** The default for `farZoomSlack`: the far canvas is drawn again once the zoom has changed by this factor. */
 const FAR_ZOOM_SLACK = 1.12;
 
+/** How long, in milliseconds, a scroll zoom takes to cover most of the way to where the scrolling asked for. */
+const ZOOM_GLIDE_MS = 70;
+/** A glide ends once the zoom is within this much (in log space, about a tenth of a percent) of its goal. */
+const ZOOM_GLIDE_DONE = 0.001;
+
 /** Fields of {@link LodConfig} that count something. They are rounded to whole numbers. */
 const LOD_COUNTS = ["maxLive", "maxParked", "maxThumbs", "maxPreviews", "mountsStill", "mountsMoving", "evictionsPerFrame", "stagingMax", "stagingPerFrame", "stagingGroup", "captureConcurrency", "fileLoadsMax"] as const;
 /** Counts that stop all picture work at zero, so they never go below one. */
@@ -207,6 +212,8 @@ export class CanvasEngine {
   private moving = false;
   private settleTimer = 0;
   private tween = 0;
+  /** Where a scroll zoom is heading, and the screen point it keeps still. Null when no zoom is gliding. */
+  private zoomGoal: { z: number; sx: number; sy: number } | null = null;
   private lastFrameAt = 0;
   private lastFrameMs = 0;
   /** The camera the far canvas was last drawn for, and whether what it shows has changed since. */
@@ -559,13 +566,16 @@ export class CanvasEngine {
     const z = clamp(cam.z, this.opts.minZoom, this.opts.maxZoom);
     if (z === this.cam.z && cam.x === this.cam.x && cam.y === this.cam.y) return;
     this.cam = { x: cam.x, y: cam.y, z };
-    if (!this.moving) {
-      this.moving = true;
-      if (this.world && this.opts.willChange === "gesture") this.world.style.willChange = "transform";
-    }
+    this.startMoving();
     clearTimeout(this.settleTimer);
     this.settleTimer = window.setTimeout(() => this.settle(), this.cfg.settleMs);
     this.invalidate();
+  }
+
+  private startMoving() {
+    if (this.moving) return;
+    this.moving = true;
+    if (this.world && this.opts.willChange === "gesture") this.world.style.willChange = "transform";
   }
 
   /** Pans by a distance in screen pixels. */
@@ -578,6 +588,43 @@ export class CanvasEngine {
   zoomAtPoint(z: number, sx: number, sy: number) {
     this.stopTween();
     this.moveTo(zoomAt(this.cam, z, sx, sy, this.opts.minZoom, this.opts.maxZoom));
+  }
+
+  /**
+   * Zooms toward `z` over a few frames, keeping the world point under the screen point (`sx`, `sy`) where it is.
+   * Calls that arrive while a glide is running move its goal, so a stream of scroll steps becomes one smooth zoom
+   * that comes to rest a moment after the last step. Zooms at once for anyone who asked for reduced motion.
+   */
+  zoomGlide(z: number, sx: number, sy: number) {
+    if (this.reduced) {
+      this.zoomAtPoint(z, sx, sy);
+      return;
+    }
+    this.stopTween();
+    this.zoomGoal = { z: clamp(z, this.opts.minZoom, this.opts.maxZoom), sx, sy };
+    this.startMoving();
+    clearTimeout(this.settleTimer);
+    this.invalidate();
+  }
+
+  /** The zoom a glide is heading for, or the current zoom if none is running. */
+  getZoomGoal(): number {
+    return this.zoomGoal?.z ?? this.cam.z;
+  }
+
+  /** One frame of a glide. The camera has settled once it arrives, so the sharp drawing does not wait. */
+  private stepZoomGlide() {
+    const g = this.zoomGoal;
+    if (!g) return;
+    const left = Math.log(g.z / this.cam.z);
+    const done = Math.abs(left) < ZOOM_GLIDE_DONE;
+    const next = done ? g.z : this.cam.z * Math.exp(left * (1 - Math.exp(-Math.min(50, this.lastFrameMs) / ZOOM_GLIDE_MS)));
+    if (done) this.zoomGoal = null;
+    this.moveTo(zoomAt(this.cam, next, g.sx, g.sy, this.opts.minZoom, this.opts.maxZoom));
+    if (done) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = window.setTimeout(() => this.settle(), 0);
+    }
   }
 
   /** Fits a world rectangle in the viewport. With no rectangle, fits every frame and never zooms past 100%. */
@@ -613,6 +660,7 @@ export class CanvasEngine {
   }
 
   private stopTween() {
+    this.zoomGoal = null;
     if (this.tween) cancelAnimationFrame(this.tween);
     this.tween = 0;
   }
@@ -672,6 +720,7 @@ export class CanvasEngine {
     const t0 = performance.now();
     this.lastFrameMs = this.lastFrameAt ? ts - this.lastFrameAt : 16.7;
     this.lastFrameAt = ts;
+    this.stepZoomGlide();
 
     const { cam } = this;
     const tx = cam.x + this.originX * cam.z;
@@ -715,7 +764,7 @@ export class CanvasEngine {
     this.tickMs.sum += dt;
     this.tickMs.n++;
     if (dt > this.tickMs.max) this.tickMs.max = dt;
-    if (more || idle) this.invalidate();
+    if (more || idle || this.zoomGoal) this.invalidate();
     else this.lastFrameAt = 0;
   }
 
