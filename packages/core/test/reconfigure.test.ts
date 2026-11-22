@@ -156,3 +156,26 @@ describe("GridIndex.cellRects", () => {
     ]);
   });
 });
+
+describe("CanvasEngine.zoomGlide", () => {
+  it("only moves the goal, and the camera follows over the next frames", () => {
+    const engine = new CanvasEngine({ reducedMotion: false });
+    engine.zoomGlide(0.5, 100, 100);
+    expect(engine.getZoomGoal()).toBe(0.5);
+    expect(engine.getCamera().z).toBe(1);
+  });
+
+  it("zooms at once when motion is reduced", () => {
+    const engine = new CanvasEngine({ reducedMotion: true });
+    engine.zoomGlide(0.5, 100, 100);
+    expect(engine.getZoomGoal()).toBe(0.5);
+    expect(engine.getCamera().z).toBe(0.5);
+  });
+
+  it("is cancelled by a pan", () => {
+    const engine = new CanvasEngine({ reducedMotion: false });
+    engine.zoomGlide(0.5, 100, 100);
+    engine.panBy(10, 0);
+    expect(engine.getZoomGoal()).toBe(1);
+  });
+});

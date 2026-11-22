@@ -64,6 +64,7 @@ A new frame list starts every screen again, and every picture is taken again.
 | Go to screen | `engine.select()` and `engine.fitFrame()` on the screen with that number |
 | Smallest zoom, Largest zoom | `minZoom`, `maxZoom` |
 | Zoom speed | `input.zoomSpeed` |
+| Zoom glide | Fixed. A scroll or pinch zoom eases toward its goal, covering most of the way in about 70 ms, and the canvas settles as soon as it arrives. A pinch or scroll zoom is instant for anyone who asked for reduced motion. |
 | Plain scroll | `input.wheel`. `pan` suits a trackpad. `zoom` suits a mouse wheel, and Shift with a scroll then pans. A pinch always zooms. |
 | Glide after a drag | `input.inertia` |
 | Glide friction | `input.friction`, the share of speed lost in each 60 Hz frame |

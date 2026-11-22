@@ -127,23 +127,19 @@ export class FarRenderer {
       }
     }
 
-    /* Names sit above their frame at one size on screen. Skipped when the frame is too narrow to hold one. */
+    /* Names sit above their frame at one size on screen. Skipped when the frame is too narrow to hold a readable one,
+       and cut with an ellipsis when it is a little too long, so neighbours never run into each other. */
     ctx.font = "500 14px system-ui, -apple-system, 'Segoe UI', sans-serif";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = this.colors.label;
     for (let n = 0; n < count; n++) {
       const f = frames[visible[n]];
       const sw = f.w * z;
-      if (sw < 84) continue;
+      if (sw < 96) continue;
       const sx = snap(f.x * z + cam.x);
       const sy = snap(f.y * z + cam.y);
       if (sy < 4 - o) continue;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(sx, sy - 24, sw, 24);
-      ctx.clip();
-      ctx.fillText(f.name, sx, sy - 8);
-      ctx.restore();
+      ctx.fillText(fitText(ctx, f.name, sw), sx, sy - 8);
       labels++;
     }
     this.lastDrawn = { pictures, placeholders, labels };
@@ -161,4 +157,12 @@ export class FarRenderer {
     const line = Math.max(1, sh * 0.022);
     for (let i = 0; i < 5; i++) ctx.fillRect(sx + pad, sy + pad + sh * (0.14 + i * 0.07), (sw - pad * 2) * (i % 2 ? 0.62 : 0.86), line);
   }
+}
+
+/** The text, cut with an ellipsis if it is wider than `width`. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, width: number): string {
+  if (ctx.measureText(text).width <= width) return text;
+  let end = text.length;
+  while (end > 1 && ctx.measureText(text.slice(0, end) + "…").width > width) end--;
+  return text.slice(0, end).trimEnd() + "…";
 }
