@@ -112,6 +112,10 @@ One drawing of a screen gives all three sizes.
 
 Nothing is taken while the camera moves.
 
+### The first view
+
+With `reveal: "preloader"` the canvas starts hidden. The engine mounts the screens in view, nearest the centre first, takes their pictures in groups of 20 at the smallest size the view draws, without waiting for the camera to settle, and draws the far canvas once. Then everything fades in together. A preloader, one breathing shape moved by the compositor, fades in only if this takes more than 150 ms and stays at least 300 ms. With reduced motion it is still and the reveal has no fade. After the reveal the nearest screens get the sharper sizes in the background. The cost is the main thread: mounting, laying out and drawing each screen takes about 3.5 to 4 ms, so the reveal comes at about 1.6 s with 300 screens and 4 s with 1000 on an M1 Ultra.
+
 ### Providers
 
 A provider turns a screen into a bitmap. The engine does not care how.

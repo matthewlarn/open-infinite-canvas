@@ -146,6 +146,19 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
   world.addEventListener("keydown", onTouch, true);
   world.addEventListener("input", onTouch, true);
 
+  /* While the first view is made the canvas is marked busy, and a screen reader hears of it only if it takes long
+     enough for the preloader to show. The list of screens is there all along. */
+  let announced = false;
+  const offReveal = engine.onReveal((phase) => {
+    if (phase === "shown") {
+      announced = true;
+      status.textContent = `Loading ${order.length} screens.`;
+    } else if (phase === "ready" && announced) {
+      announced = false;
+      status.textContent = `${order.length} screens ready.`;
+    } else if (phase === "loading") announced = false;
+  });
+
   return {
     setFrames(frames) {
       order = readingOrder(frames);
@@ -171,6 +184,7 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
       setTabStop(null);
     },
     destroy() {
+      offReveal();
       cancelAnimationFrame(opening);
       detachInput();
       list.removeEventListener("focusin", onFocusIn);

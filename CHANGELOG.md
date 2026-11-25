@@ -4,7 +4,14 @@ All notable changes to this project are written here. The format follows [Keep a
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `reveal` option. `preloader` holds the canvas back behind a short, calm preloader while the engine makes the first view's pictures, then shows every screen in view with its picture in one step. The preloader shows only after 150 ms and then stays at least 300 ms. The canvas is marked `aria-busy`, and the list of screens stays reachable. `progressive`, the default, keeps the old behaviour. The demo uses `preloader`. `stats()` reports `revealed`, `revealMs` and `preloaderShown`, and `onReveal` reports the stages.
+
+### Changed
+
+- After the first view is shown, the screens nearest the view are brought to the sharper picture sizes in the background, and `warm` turns true once that is done.
+- The SVG provider hands the image to the browser as a blob, not as a percent-encoded data address.
 
 ## [0.1.0] - 2026-11-15
 

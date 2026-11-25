@@ -50,6 +50,8 @@ export type Settings = {
     smoothing: "auto" | "high" | "low" | "off";
     previewScale: number;
     warmup: boolean;
+    /** How the first view appears. */
+    reveal: "preloader" | "progressive";
     captureConcurrency: number;
     fileLoadsMax: number;
   };
@@ -102,7 +104,7 @@ export const DEFAULTS: Settings = {
     stagingPerFrame: DEFAULT_LOD.stagingPerFrame,
     stagingGroup: DEFAULT_LOD.stagingGroup,
   },
-  pictures: { provider: "auto", smoothing: "auto", previewScale: DEFAULT_LOD.previewScale, warmup: true, captureConcurrency: DEFAULT_LOD.captureConcurrency, fileLoadsMax: DEFAULT_LOD.fileLoadsMax },
+  pictures: { provider: "auto", smoothing: "auto", previewScale: DEFAULT_LOD.previewScale, warmup: true, reveal: "preloader", captureConcurrency: DEFAULT_LOD.captureConcurrency, fileLoadsMax: DEFAULT_LOD.fileLoadsMax },
   rendering: { farLayer: true, maxPixelRatio: 0, contentVisibility: true, motion: "system", willChange: "gesture", origin: "floating", farZoomSlack: 1.12 },
   input: { panButton: DEFAULT_INPUT.panButton, spaceDrag: DEFAULT_INPUT.spaceDrag, keyStep: DEFAULT_INPUT.keyStep },
   debug: { tiers: false, outlines: false, hitBoxes: false, cells: false, hud: false },
@@ -182,6 +184,7 @@ export function toEngine(s: Settings): EngineReconfigure {
     },
     input: { wheel: s.camera.wheel, zoomSpeed: s.camera.zoomSpeed, inertia: s.camera.inertia, friction: s.camera.friction, panButton: s.input.panButton, spaceDrag: s.input.spaceDrag, keyStep: s.input.keyStep },
     warmup: s.pictures.warmup,
+    reveal: s.pictures.reveal,
     pictureSmoothing: s.pictures.smoothing,
     farLayer: s.rendering.farLayer,
     maxPixelRatio: s.rendering.maxPixelRatio,

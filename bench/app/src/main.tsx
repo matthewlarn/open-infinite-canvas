@@ -22,6 +22,7 @@ import { NaiveCanvas, type NaiveFlags } from "./NaiveCanvas";
  *   ?n=300         how many screens
  *   ?theme=dark
  *   ?provider=svg | html-in-canvas | auto | screenshot    how the engine makes pictures
+ *   ?reveal=preloader    hold the canvas back behind a preloader and show the first view in one step
  *   ?isolate=3     run the first few screens in iframe mode
  *   ?shot=3        give the first few screens a build-time picture
  *   ?maxLive= ?maxParked= ?settleMs= and the other level of detail settings
@@ -64,6 +65,7 @@ const engineOptions: EngineOptions = {
   provider: PROVIDERS[q.get("provider") ?? ""]?.(),
   willChange: (q.get("wc") as EngineOptions["willChange"]) ?? "gesture",
   warmup: q.get("warm") !== "0",
+  reveal: q.get("reveal") === "preloader" ? "preloader" : "progressive",
   origin: (q.get("origin") as EngineOptions["origin"]) ?? "floating",
   reducedMotion: q.get("motion") === "reduce" ? true : q.get("motion") === "full" ? false : undefined,
   onPictureError: (frame, error) => pictureErrors.push(`${frame.id}: ${String((error as Error)?.message ?? error)}`),

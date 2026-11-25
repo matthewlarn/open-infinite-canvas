@@ -24,6 +24,59 @@
    place and size, and moves it with a transform between drawings. */
 .ic-far { position: absolute; display: block; transform-origin: 0 0; will-change: transform; }
 
+/*
+ * The first view, with the engine's `reveal: "preloader"`. The engine sets `data-ic-reveal` on the viewport:
+ * `loading` while it makes the first view's pictures, `ready` for the length of the reveal's fade. While loading,
+ * the canvas and the screens are hidden and the viewport shows only its own background, which is the canvas
+ * colour, so nothing blank or white shows first. A small preloader fades in after 150 ms, and the engine
+ * marks it `data-ic-pre` if it was on show, so a quick load shows nothing in between and a shown one does not
+ * flash. It is one shape that breathes, drawn with opacity and transform only, so it keeps moving while the
+ * page is busy. The reveal is one fade of the whole canvas. The list of screens is never hidden.
+ * The preloader takes its colour from `--ic-label`.
+ */
+.ic-viewport[data-ic-reveal="loading"] > .ic-far,
+.ic-viewport[data-ic-reveal="loading"] > .ic-world { visibility: hidden; }
+.ic-viewport[data-ic-reveal]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 38px;
+  margin: -19px 0 0 -11px;
+  border-radius: 6px;
+  z-index: 1;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ic-label, #6b6b66) 40%, transparent);
+  opacity: 0;
+}
+.ic-viewport[data-ic-reveal="loading"]::after {
+  animation: ic-pre-in 200ms ease-out 150ms forwards, ic-pre-breathe 1800ms ease-in-out 350ms infinite;
+}
+.ic-viewport[data-ic-reveal="ready"]:not([data-ic-pre])::after { display: none; }
+.ic-viewport[data-ic-reveal="ready"][data-ic-pre]::after { animation: ic-pre-out 160ms ease-out forwards; }
+.ic-viewport[data-ic-reveal="ready"][data-ic-pre] > .ic-far,
+.ic-viewport[data-ic-reveal="ready"][data-ic-pre] > .ic-world { animation: ic-reveal-in 200ms ease-out both; }
+@keyframes ic-pre-in { to { opacity: 0.7; } }
+@keyframes ic-pre-breathe {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 0.85; transform: scale(1); }
+}
+@keyframes ic-pre-out { from { opacity: 0.7; } to { opacity: 0; } }
+@keyframes ic-reveal-in { from { opacity: 0; } to { opacity: 1; } }
+/* Reduced motion, from the system or the engine's `reducedMotion`: a still shape, and a reveal with no fade. */
+@media (prefers-reduced-motion: reduce) {
+  .ic-viewport[data-ic-reveal="loading"]::after { animation: ic-pre-in 1ms linear 150ms forwards; }
+  .ic-viewport[data-ic-reveal="ready"] > .ic-far,
+  .ic-viewport[data-ic-reveal="ready"] > .ic-world,
+  .ic-viewport[data-ic-reveal="ready"]::after { animation: none; }
+  .ic-viewport[data-ic-reveal="ready"]::after { display: none; }
+}
+.ic-viewport[data-ic-still][data-ic-reveal="loading"]::after { animation: ic-pre-in 1ms linear 150ms forwards; }
+.ic-viewport[data-ic-still][data-ic-reveal="ready"] > .ic-far,
+.ic-viewport[data-ic-still][data-ic-reveal="ready"] > .ic-world { animation: none; }
+.ic-viewport[data-ic-still][data-ic-reveal="ready"]::after { display: none; }
+
 /* The live layer. One transform moves every live screen. It has no size of its own. */
 .ic-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 

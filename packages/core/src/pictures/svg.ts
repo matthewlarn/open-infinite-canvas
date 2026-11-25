@@ -133,10 +133,17 @@ function cloneAsXhtml(source: Source, w: number, h: number, serializer: XMLSeria
 }
 
 async function decode(svg: string): Promise<HTMLImageElement> {
+  /* A blob URL hands the browser the text as it is. A data URL would have to be percent-encoded first, which
+     costs time in proportion to the size, and a strip of many screens is large. */
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
   const img = new Image();
   img.decoding = "async";
-  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-  await img.decode();
+  img.src = url;
+  try {
+    await img.decode();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
   return img;
 }
 

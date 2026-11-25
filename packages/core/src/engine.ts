@@ -16,6 +16,19 @@ const ZOOM_GLIDE_MS = 70;
 /** A glide ends once the zoom is within this much (in log space, about a tenth of a percent) of its goal. */
 const ZOOM_GLIDE_DONE = 0.001;
 
+/** The preloader shows only if the first view takes longer than this, in milliseconds. A quick load shows nothing in between. */
+const REVEAL_SHOW_AFTER_MS = 150;
+/** Once the preloader is on show it stays at least this long, so it never flashes. */
+const REVEAL_MIN_SHOWN_MS = 300;
+/** The longest the canvas is held back for the first view, in milliseconds. A fail-safe, not an expected wait. */
+const REVEAL_TIMEOUT_MS = 12000;
+/** How the first view is made: screens pictured together, pictures in progress, screens mounted at once. */
+const REVEAL_GROUP = 20;
+const REVEAL_CONCURRENCY = 2;
+const REVEAL_STAGING = 60;
+/** How long the reveal's own fade lasts, in milliseconds. The attribute that drives it stays that long. */
+const REVEAL_FADE_MS = 200;
+
 /** Fields of {@link LodConfig} that count something. They are rounded to whole numbers. */
 const LOD_COUNTS = ["maxLive", "maxParked", "maxThumbs", "maxPreviews", "mountsStill", "mountsMoving", "evictionsPerFrame", "stagingMax", "stagingPerFrame", "stagingGroup", "captureConcurrency", "fileLoadsMax"] as const;
 /** Counts that stop all picture work at zero, so they never go below one. */
@@ -42,6 +55,8 @@ export type EngineFrame = FarFrame &
   /** True if the last attempt at a picture failed. */
   failed: boolean;
   prio: number;
+  /** The picture scale this frame is mounted for, or 0 for the full one. Set by the engine, cleared once taken. */
+  want: number;
 };
 
 /** One frame the view layer must keep mounted, and how. */
@@ -93,6 +108,14 @@ export type EngineOptions = {
    * painted. False hides it with `visibility: hidden`, so it is laid out like any other. For measuring the saving.
    */
   contentVisibility?: boolean;
+  /**
+   * How the first view appears. `preloader` holds the canvas back behind a short, calm loader while the engine
+   * makes the first view's pictures (the smallest size the view needs, the screens in view before the rest, in
+   * big groups), then shows every screen in view with its real picture in one step. The loader appears only if
+   * that takes more than 150 ms and then stays at least 300 ms. `progressive`, the default, shows each picture
+   * as it lands. Needs `warmup` and `farLayer`, and applies when frames are set.
+   */
+  reveal?: "preloader" | "progressive";
 };
 
 /**
@@ -121,6 +144,7 @@ export type EngineSettings = {
   pictureSmoothing: "auto" | "high" | "low" | "off";
   farZoomSlack: number;
   contentVisibility: boolean;
+  reveal: "preloader" | "progressive";
 };
 
 /** Counters for tuning budgets and for benchmarks. Not needed to use the canvas. */
@@ -146,6 +170,12 @@ export type EngineStats = {
   evictions: number;
   warm: boolean;
   warmMs: number | null;
+  /** True once the first view has been shown. Always true with `reveal: "progressive"`. */
+  revealed: boolean;
+  /** Milliseconds from the frames being set to the reveal, or null before it. */
+  revealMs: number | null;
+  /** True if the preloader was on show at any point of the last first view. */
+  preloaderShown: boolean;
   /** True while a frame is scheduled, a picture is being taken, or a live screen has not painted yet. */
   busy: boolean;
   moving: boolean;
@@ -184,7 +214,7 @@ export class CanvasEngine {
   private viewport: HTMLElement | null = null;
   private world: HTMLElement | null = null;
   private provider: PictureProvider;
-  private opts: Required<Pick<EngineOptions, "willChange" | "warmup" | "origin" | "minZoom" | "maxZoom" | "maxPixelRatio" | "farLayer" | "pictureSmoothing" | "farZoomSlack" | "contentVisibility">>;
+  private opts: Required<Pick<EngineOptions, "willChange" | "warmup" | "origin" | "minZoom" | "maxZoom" | "maxPixelRatio" | "farLayer" | "pictureSmoothing" | "farZoomSlack" | "contentVisibility" | "reveal">>;
   private lod: LodScheduler<EngineFrame>;
   private reduced = false;
   private motionQuery: MediaQueryList | null = null;
@@ -230,6 +260,19 @@ export class CanvasEngine {
   private warmCursor = 0;
   private warmStart = 0;
   private warmDone: number | null = null;
+  /** `loading`: the canvas is held back and the first view is made. `holding`: made, kept back until the preloader has been seen long enough. `off`: shown. */
+  private revealPhase: "off" | "loading" | "holding" = "off";
+  private revealMs: number | null = null;
+  private revealStart = 0;
+  private preloaderShown = false;
+  private revealTimer = 0;
+  private holdTimer = 0;
+  private showTimer = 0;
+  private fadeTimer = 0;
+  private revealListeners = new Set<(phase: "loading" | "shown" | "ready") => void>();
+  /** Screens to bring to the sharper sizes once the first view is shown, nearest the view first. */
+  private upgrades: { i: number; scale: number }[] | null = null;
+  private upgradeCursor = 0;
   private resizeObserver: ResizeObserver | null = null;
   private destroyed = false;
 
@@ -254,6 +297,7 @@ export class CanvasEngine {
       pictureSmoothing: options.pictureSmoothing ?? "auto",
       farZoomSlack: Math.max(1.01, options.farZoomSlack ?? FAR_ZOOM_SLACK),
       contentVisibility: options.contentVisibility ?? true,
+      reveal: options.reveal ?? "progressive",
     };
     this.followSystemMotion(options.reducedMotion);
     this.lod = new LodScheduler(this.cfg, this.frames, {
@@ -373,6 +417,8 @@ export class CanvasEngine {
       this.opts.pictureSmoothing = patch.pictureSmoothing;
       repaint = true;
     }
+    /* Read the next time frames are set. A first view already under way carries on. */
+    if (patch.reveal !== undefined) this.opts.reveal = patch.reveal;
     if (patch.farZoomSlack !== undefined) this.opts.farZoomSlack = Math.max(1.01, patch.farZoomSlack);
     if (patch.contentVisibility !== undefined) {
       this.opts.contentVisibility = patch.contentVisibility;
@@ -399,6 +445,7 @@ export class CanvasEngine {
       pictureSmoothing: this.opts.pictureSmoothing,
       farZoomSlack: this.opts.farZoomSlack,
       contentVisibility: this.opts.contentVisibility,
+      reveal: this.opts.reveal,
     };
   }
 
@@ -441,6 +488,11 @@ export class CanvasEngine {
     clearTimeout(this.settleTimer);
     this.resizeObserver?.disconnect();
     this.motionQuery?.removeEventListener?.("change", this.onMotionChange);
+    clearTimeout(this.revealTimer);
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.showTimer);
+    clearTimeout(this.fadeTimer);
+    this.revealListeners.clear();
     this.listeners.clear();
     this.settleListeners.clear();
     for (const f of this.frames) {
@@ -501,6 +553,7 @@ export class CanvasEngine {
         staticFailed: false,
         failed: false,
         prio: 0,
+        want: 0,
       };
       this.frames.push(f);
       this.byId.set(s.id, f);
@@ -514,6 +567,8 @@ export class CanvasEngine {
     this.warmCursor = 0;
     this.warmDone = null;
     this.warmStart = performance.now();
+    this.upgrades = null;
+    this.beginReveal();
     this.publish();
     this.repaint();
   }
@@ -538,7 +593,105 @@ export class CanvasEngine {
     this.warmCursor = 0;
     this.warmDone = null;
     this.warmStart = performance.now();
+    this.upgrades = null;
     this.repaint();
+  }
+
+  /* ----------------------------------------------------------------- reveal */
+
+  /** Calls back as the first view goes through `loading`, `shown` (the preloader is on screen) and `ready`. */
+  onReveal(cb: (phase: "loading" | "shown" | "ready") => void) {
+    this.revealListeners.add(cb);
+    return () => this.revealListeners.delete(cb);
+  }
+
+  private emitReveal(phase: "loading" | "shown" | "ready") {
+    for (const cb of this.revealListeners) cb(phase);
+  }
+
+  /** Holds the canvas back until the first view is complete. Does nothing when `reveal` is progressive. */
+  private beginReveal() {
+    clearTimeout(this.revealTimer);
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.showTimer);
+    clearTimeout(this.fadeTimer);
+    this.revealMs = null;
+    this.preloaderShown = false;
+    this.revealStart = performance.now();
+    const on = this.opts.reveal === "preloader" && this.opts.warmup && this.opts.farLayer && this.frames.length > 0;
+    this.revealPhase = on ? "loading" : "off";
+    const v = this.viewport;
+    if (!v) return;
+    if (on) {
+      v.dataset.icReveal = "loading";
+      v.toggleAttribute("data-ic-still", this.reduced);
+      v.setAttribute("aria-busy", "true");
+      /* A screen that never gets a picture must not hold the canvas back for ever. */
+      this.revealTimer = window.setTimeout(() => this.endReveal(), REVEAL_TIMEOUT_MS);
+      this.showTimer = window.setTimeout(() => {
+        if (this.revealPhase === "off") return;
+        this.preloaderShown = true;
+        this.emitReveal("shown");
+      }, REVEAL_SHOW_AFTER_MS);
+      this.emitReveal("loading");
+    } else {
+      delete v.dataset.icReveal;
+      v.removeAttribute("aria-busy");
+      if (this.opts.reveal === "preloader") this.revealMs = 0;
+    }
+  }
+
+  /** Every screen in view has its picture. Shows the canvas now, or once the preloader has been on show long enough. */
+  private finishLoading(now: number) {
+    const waited = now - this.revealStart;
+    /* The preloader fades in once the load has run for REVEAL_SHOW_AFTER_MS. From then on it stays a minimum time. */
+    const hold = waited > REVEAL_SHOW_AFTER_MS ? REVEAL_SHOW_AFTER_MS + REVEAL_MIN_SHOWN_MS - waited : 0;
+    if (hold > 0) {
+      this.revealPhase = "holding";
+      this.holdTimer = window.setTimeout(() => this.endReveal(), hold);
+    } else this.endReveal();
+  }
+
+  /** Shows the canvas. One step: the far canvas is drawn with every picture first, then everything fades in together. */
+  private endReveal() {
+    if (this.revealPhase === "off") return;
+    clearTimeout(this.revealTimer);
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.showTimer);
+    this.revealPhase = "off";
+    this.revealMs = performance.now() - this.revealStart;
+    const v = this.viewport;
+    if (this.far && this.opts.farLayer && this.farDirty) this.drawFar();
+    if (v) {
+      /* The preloader was on show if the load ran past the time it waits before fading in. */
+      v.toggleAttribute("data-ic-pre", performance.now() - this.revealStart > REVEAL_SHOW_AFTER_MS);
+      v.dataset.icReveal = "ready";
+      v.removeAttribute("aria-busy");
+      this.fadeTimer = window.setTimeout(() => {
+        if (this.revealPhase === "off" && v.dataset.icReveal === "ready") {
+          delete v.dataset.icReveal;
+          v.removeAttribute("data-ic-pre");
+        }
+      }, REVEAL_FADE_MS + 60);
+    }
+    this.emitReveal("ready");
+    this.invalidate();
+  }
+
+  /** True once every screen in view has its picture, or is live and painted. */
+  private firstViewComplete(): boolean {
+    for (let n = 0; n < this.visibleCount; n++) {
+      const f = this.frames[this.visible[n]];
+      if (!f.captured && !(f.tier === "live" && f.liveShown)) return false;
+    }
+    return true;
+  }
+
+  /** The smallest picture size the first view draws, so nothing sharper than that is made before the reveal. */
+  private firstViewScale(): number {
+    const { tinyScale, thumbScale, previewScale } = this.cfg;
+    const need = (this.cam.z * this.dpr) / 1.1;
+    return need <= tinyScale ? tinyScale : need <= thumbScale ? thumbScale : previewScale;
   }
 
   /* ----------------------------------------------------------------- camera */
@@ -729,7 +882,9 @@ export class CanvasEngine {
 
     this.visibleCount = this.index.query(viewRect(cam, this.vw, this.vh, this.cfg.marginPx), this.visible);
     const more = this.updateLod(t0);
-    const idle = !this.moving && this.pumpIdle(t0);
+    const loading = this.revealPhase === "loading";
+    /* The first view is made at once, without waiting for the camera to settle. */
+    const idle = (!this.moving || loading) && this.pumpIdle(t0);
     this.frameCount++;
 
     /* The far canvas. Most frames only move it. It is drawn again when moving it would not be enough. */
@@ -749,23 +904,33 @@ export class CanvasEngine {
     if (!this.opts.farLayer) {
       /* Hidden. Nothing is drawn, and the next drawing after it is shown again starts fresh. */
       this.farCam = null;
+    } else if (loading) {
+      /* Held back. It is drawn once, with every picture, when the first view is shown. */
     } else if (redraw) {
-      const smoothing = this.opts.pictureSmoothing;
-      this.far.draw(cam, this.frames, this.visible, this.visibleCount, this.selected, smoothing === "auto" ? (this.moving ? "low" : "high") : smoothing);
-      this.far.canvas.style.transform = "none";
-      this.farCam = { ...cam };
-      this.farDirty = false;
-      this.farDraws++;
+      this.drawFar();
     } else {
       this.far.canvas.style.transform = `translate(${fx + o * (1 - k)}px, ${fy + o * (1 - k)}px) scale(${k})`;
     }
+
+    if (loading && this.firstViewComplete()) this.finishLoading(t0);
 
     const dt = performance.now() - t0;
     this.tickMs.sum += dt;
     this.tickMs.n++;
     if (dt > this.tickMs.max) this.tickMs.max = dt;
-    if (more || idle || this.zoomGoal) this.invalidate();
+    if (more || idle || loading || this.zoomGoal) this.invalidate();
     else this.lastFrameAt = 0;
+  }
+
+  /** Draws the far canvas for the current camera. */
+  private drawFar() {
+    if (!this.far) return;
+    const smoothing = this.opts.pictureSmoothing;
+    this.far.draw(this.cam, this.frames, this.visible, this.visibleCount, this.selected, smoothing === "auto" ? (this.moving ? "low" : "high") : smoothing);
+    this.far.canvas.style.transform = "none";
+    this.farCam = { ...this.cam };
+    this.farDirty = false;
+    this.farDraws++;
   }
 
   /* ------------------------------------------------------- level of detail */
@@ -807,7 +972,14 @@ export class CanvasEngine {
       } else if (f.el) ready.push(i);
     }
 
-    if (this.capturesInFlight < this.cfg.captureConcurrency) {
+    const loading = this.revealPhase === "loading";
+    const concurrency = loading ? REVEAL_CONCURRENCY : this.cfg.captureConcurrency;
+    const stagingMax = loading ? REVEAL_STAGING : this.cfg.stagingMax;
+    const stagingPerFrame = loading ? REVEAL_STAGING : this.cfg.stagingPerFrame;
+    const stagingGroup = loading ? REVEAL_GROUP : this.cfg.stagingGroup;
+    const scaleOf = (i: number) => frames[i].want || this.cfg.previewScale;
+
+    if (this.capturesInFlight < concurrency) {
       /* A live frame with no picture yet gets one. A stale picture waits until the frame stops being live, so
          nothing is copied while somebody is typing in it. */
       for (const i of this.lod.live) {
@@ -832,12 +1004,16 @@ export class CanvasEngine {
        for, then every frame that has none at all, nearest the view first. */
     let staged = 0;
     let loads = 0;
-    while (this.staging.size < this.cfg.stagingMax && staged < this.cfg.stagingPerFrame) {
+    let exhausted = false;
+    while (this.staging.size < stagingMax && staged < stagingPerFrame) {
       const next = this.nextToStage();
-      if (next < 0) break;
+      if (next < 0) {
+        exhausted = true;
+        break;
+      }
       if (this.mountless(frames[next])) {
         /* A picture that comes from a file needs no mounted screen. A few are loaded at a time. */
-        if (this.staticInFlight >= this.cfg.fileLoadsMax || ++loads > this.cfg.stagingPerFrame) {
+        if (this.staticInFlight >= this.cfg.fileLoadsMax || ++loads > stagingPerFrame) {
           this.warmCursor = Math.max(0, this.warmCursor - 1);
           more = true;
           break;
@@ -856,11 +1032,13 @@ export class CanvasEngine {
 
     /* Take the pictures in one go once a group is mounted, or once nothing more is on its way. */
     /* One group at a time, and only while a slot is left over for the live and parked frames above. */
-    if (ready.length && this.capturesInFlight < Math.max(1, this.cfg.captureConcurrency - 1) && (ready.length >= this.cfg.stagingGroup || staged === 0)) {
-      void this.captureGroup(ready.slice(0, this.cfg.stagingMax));
+    if (ready.length && this.capturesInFlight < Math.max(1, concurrency - (loading ? 0 : 1)) && (ready.length >= stagingGroup || (loading ? exhausted && ![...this.staging].some((i) => !frames[i].el && !frames[i].capturing) : staged === 0))) {
+      /* A strip is one scale, so a group is the frames that want the same one. */
+      const scale = scaleOf(ready[0]);
+      void this.captureGroup(ready.filter((i) => scaleOf(i) === scale).slice(0, loading ? REVEAL_GROUP : this.cfg.stagingMax), scale);
     }
 
-    if (this.warmDone === null && this.opts.warmup && this.frames.length && this.frames.every((f) => f.captured)) {
+    if (this.warmDone === null && this.opts.warmup && this.frames.length && this.frames.every((f) => f.captured) && this.upgradesDone()) {
       this.warmDone = performance.now() - this.warmStart;
     }
     if (changed) this.publish();
@@ -870,6 +1048,7 @@ export class CanvasEngine {
   /** The next frame to mount for a picture, or -1. */
   private nextToStage(): number {
     const { frames, cfg } = this;
+    if (this.revealPhase === "loading") return this.nextForFirstView();
     /* A size is only fetched when every visible frame can keep it. Otherwise it would be dropped and retaken forever. */
     const need = this.cam.z * this.dpr;
     const needPreview = need > cfg.thumbScale * 1.1 && this.cam.z < cfg.liveInScale + 0.2 && this.visibleCount <= cfg.maxPreviews;
@@ -896,15 +1075,68 @@ export class CanvasEngine {
       const f = frames[i];
       if (!f.captured && !f.el && !f.capturing && f.tier === "placeholder") return i;
     }
+    return this.nextUpgrade();
+  }
+
+  /** While the first view is made: the nearest screen in view that has no picture, or -1. */
+  private nextForFirstView(): number {
+    const { frames, cam } = this;
+    let best = Infinity;
+    let next = -1;
+    for (let n = 0; n < this.visibleCount; n++) {
+      const f = frames[this.visible[n]];
+      if (f.captured || f.el || f.capturing || f.tier !== "placeholder") continue;
+      const d = Math.hypot((f.x + f.w / 2) * cam.z + cam.x - this.vw / 2, (f.y + f.h / 2) * cam.z + cam.y - this.vh / 2);
+      if (d < best) {
+        best = d;
+        next = f.index;
+      }
+    }
+    if (next >= 0) frames[next].want = this.firstViewScale();
+    return next;
+  }
+
+  /**
+   * After the first view is shown: the screens nearest the view are brought to the sizes the caches hold, so the
+   * first zoom finds them ready. The sharp size for the nearest `maxPreviews`, the middle one for the next up to `maxThumbs`.
+   */
+  private nextUpgrade(): number {
+    const { frames, cfg } = this;
+    if (this.revealPhase !== "off") return -1;
+    if (!this.upgrades) {
+      const cx = (this.vw / 2 - this.cam.x) / this.cam.z;
+      const cy = (this.vh / 2 - this.cam.y) / this.cam.z;
+      const order = frames.filter((f) => f.captured && !f.failed);
+      for (const f of order) f.prio = Math.hypot(f.x + f.w / 2 - cx, f.y + f.h / 2 - cy);
+      order.sort((a, b) => a.prio - b.prio);
+      this.upgrades = [];
+      order.forEach((f, rank) => {
+        if (rank < cfg.maxPreviews) this.upgrades!.push({ i: f.index, scale: cfg.previewScale });
+        else if (rank < cfg.maxThumbs) this.upgrades!.push({ i: f.index, scale: cfg.thumbScale });
+      });
+      this.upgradeCursor = 0;
+    }
+    while (this.upgradeCursor < this.upgrades.length) {
+      const { i, scale } = this.upgrades[this.upgradeCursor++];
+      const f = frames[i];
+      const has = scale >= cfg.previewScale ? !!f.preview : !!(f.thumb || f.preview);
+      if (has || f.el || f.capturing || f.tier !== "picture") continue;
+      f.want = scale;
+      return i;
+    }
     return -1;
   }
 
+  private upgradesDone(): boolean {
+    return this.revealPhase === "off" && this.upgrades !== null && this.upgradeCursor >= this.upgrades.length;
+  }
+
   /** Pictures of several mounted frames at once. Falls back to one at a time if the provider cannot. */
-  private async captureGroup(indices: number[]) {
+  private async captureGroup(indices: number[], scale = this.cfg.previewScale) {
     const list = indices.filter((i) => this.frames[i].el && !this.frames[i].capturing);
     if (!list.length) return;
     if (list.length === 1 || !this.provider.captureMany) {
-      for (const i of list) void this.capture(i);
+      for (const i of list) void this.capture(i, scale);
       return;
     }
     for (const i of list) {
@@ -916,7 +1148,7 @@ export class CanvasEngine {
     const targets = list.map((i) => frames[i]);
     try {
       const items = list.map((i) => ({ frame: this.frames[i], el: this.frames[i].el, w: this.frames[i].w, h: this.frames[i].h }));
-      const { pictures, timings } = await this.provider.captureMany(items, this.cfg.previewScale);
+      const { pictures, timings } = await this.provider.captureMany(items, scale);
       if (this.destroyed || list.some((i, k) => frames[i] !== targets[k])) {
         pictures.forEach((p) => p.bitmap.close());
         return;
@@ -936,17 +1168,25 @@ export class CanvasEngine {
   /** Keeps a new picture of a frame, in all three sizes. */
   private store(i: number, picture: Picture) {
     const f = this.frames[i];
-    /* One drawing of the screen gives all three sizes. Each smaller one is the larger one halved. */
-    const thumb = downscale(picture, this.cfg.thumbScale / this.cfg.previewScale, this.cfg.thumbScale);
-    const tiny = downscale(thumb, this.cfg.tinyScale / this.cfg.thumbScale, this.cfg.tinyScale);
+    const { tinyScale, thumbScale, previewScale } = this.cfg;
+    /* One drawing of the screen gives every size up to the one it was taken at. Each smaller one is the larger one halved. */
+    const atPreview = picture.scale >= previewScale * 0.99;
+    const atThumb = atPreview || picture.scale >= thumbScale * 0.99;
+    const thumb = atPreview ? downscale(picture, thumbScale / previewScale, thumbScale) : atThumb ? picture : null;
+    const tiny = thumb ? downscale(thumb, tinyScale / thumbScale, tinyScale) : picture;
     f.tiny?.bitmap.close();
-    f.thumb?.bitmap.close();
-    f.preview?.bitmap.close();
     f.tiny = tiny;
-    f.thumb = thumb;
-    f.preview = picture;
-    this.thumbs.add(i);
-    this.previews.add(i);
+    if (thumb) {
+      f.thumb?.bitmap.close();
+      f.thumb = thumb;
+      this.thumbs.add(i);
+    }
+    if (atPreview) {
+      f.preview?.bitmap.close();
+      f.preview = picture;
+      this.previews.add(i);
+    }
+    f.want = 0;
     f.captured = true;
     f.failed = false;
     if (f.tier === "placeholder") f.tier = "picture";
@@ -976,7 +1216,7 @@ export class CanvasEngine {
     return this.provider.needsElement === false;
   }
 
-  private async capture(i: number) {
+  private async capture(i: number, scale = this.frames[i].want || this.cfg.previewScale) {
     const f = this.frames[i];
     const fromFile = this.mountless(f);
     if (f.capturing || (!fromFile && !f.el)) return;
@@ -989,10 +1229,10 @@ export class CanvasEngine {
       let picture: Picture;
       if (useOwnFile) {
         const t0 = performance.now();
-        picture = await loadScreenshot(f.picture!, f.w, f.h, this.cfg.previewScale);
+        picture = await loadScreenshot(f.picture!, f.w, f.h, scale);
         this.recordCapture({ serializeMs: 0, decodeMs: 0, drawMs: 0, totalMs: performance.now() - t0, svgBytes: 0 });
       } else {
-        const result = await this.provider.capture({ frame: f, el: fromFile ? null : f.el, w: f.w, h: f.h }, this.cfg.previewScale);
+        const result = await this.provider.capture({ frame: f, el: fromFile ? null : f.el, w: f.w, h: f.h }, scale);
         picture = result.picture;
         this.recordCapture(result.timings);
       }
@@ -1222,6 +1462,9 @@ export class CanvasEngine {
       ...this.lod.counters,
       warm: this.warmDone !== null,
       warmMs: this.warmDone,
+      revealed: this.revealPhase === "off",
+      revealMs: this.revealMs,
+      preloaderShown: this.preloaderShown,
       busy: this.raf !== 0 || this.moving || this.capturesInFlight > 0 || this.staging.size > 0 || [...this.lod.live].some((i) => !this.frames[i].liveShown),
       moving: this.moving,
       zoom: this.cam.z,
