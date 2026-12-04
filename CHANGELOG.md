@@ -8,6 +8,10 @@ All notable changes to this project are written here. The format follows [Keep a
 
 - `reveal` option. `preloader` holds the canvas back behind a short, calm preloader while the engine makes the first view's pictures, then shows every screen in view with its picture in one step. The preloader shows only after 150 ms and then stays at least 300 ms. The canvas is marked `aria-busy`, and the list of screens stays reachable. `progressive`, the default, keeps the old behaviour. The demo uses `preloader`. `stats()` reports `revealed`, `revealMs` and `preloaderShown`, and `onReveal` reports the stages.
 
+### Fixed
+
+- A theme change, a new provider or `invalidatePictures()` no longer blanks the canvas. Every picture used to be thrown away at once, so every screen showed a placeholder until its new picture was made, about 1.7 s with 300 screens. The old pictures now stay on show. The frames in view are made again first, and their new pictures are swapped in together. A picture started before the last invalidation is dropped when it arrives.
+
 ### Changed
 
 - After the first view is shown, the screens nearest the view are brought to the sharper picture sizes in the background, and `warm` turns true once that is done.

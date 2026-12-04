@@ -35,6 +35,7 @@ A view layer is thin. It asks the engine which frames to mount and in which mode
 | `spatial.ts` | `GridIndex`, a uniform grid over frame rectangles |
 | `lod.ts` | `LodScheduler`, the level of detail scheduler. No DOM. |
 | `engine.ts` | `CanvasEngine`: the frame loop, settling, pictures, background work |
+| `refresh.ts` | `RefreshGate`, which keeps old pictures on show and swaps the new ones in together. No DOM. |
 | `far-renderer.ts` | Draws pictures, placeholders, outlines and names on the far canvas |
 | `pictures/` | The providers: `html-in-canvas.ts`, `svg.ts`, `screenshot.ts`, and `auto.ts` which picks |
 | `input.ts` | Pointer, wheel, pinch and key handling |
@@ -86,7 +87,7 @@ Each number is a field of `lod`: `mountsMoving`, `lateFrameMs`, `mountsStill` an
 engine.reconfigure({ lod: { maxLive: 8 }, input: { wheel: "zoom" }, reducedMotion: null })
 ```
 
-- A new picture size or a new provider drops every picture. They are taken again in the background.
+- A new picture size or a new provider makes every picture out of date. They are taken again in the background, and the old ones stay on show until then (see "When every picture is out of date").
 - Smaller picture budgets trim the caches at once.
 - New zoom limits pull the camera inside them.
 - `reducedMotion: null` goes back to following the system setting.
@@ -115,6 +116,18 @@ Nothing is taken while the camera moves.
 ### The first view
 
 With `reveal: "preloader"` the canvas starts hidden. The engine mounts the screens in view, nearest the centre first, takes their pictures in groups of 20 at the smallest size the view draws, without waiting for the camera to settle, and draws the far canvas once. Then everything fades in together. A preloader, one breathing shape moved by the compositor, fades in only if this takes more than 150 ms and stays at least 300 ms. With reduced motion it is still and the reveal has no fade. After the reveal the nearest screens get the sharper sizes in the background. The cost is the main thread: mounting, laying out and drawing each screen takes about 3.5 to 4 ms, so the reveal comes at about 1.6 s with 300 screens and 4 s with 1000 on an M1 Ultra.
+
+### When every picture is out of date
+
+A theme change, a new provider and `engine.invalidatePictures()` make every picture stale, because a picture bakes in the colours and look it was taken with. The engine never goes blank for that.
+
+- Every frame keeps its old pictures, in all three sizes, and the far canvas goes on drawing them.
+- The pictures are taken again in the background. The frames in view go first, nearest the centre first, at the largest size the frame already had. Then the rest, the same way the first pass does.
+- A new picture for a frame in view is held back until every frame in view has its own. Then all of them are swapped in one drawing, so the view changes once and not a screen at a time. A new picture for a frame out of view is swapped in at once, nobody sees it.
+- A picture that was started before the pictures last went stale is thrown away when it arrives, so an old look never comes back.
+- The cost is memory, only while the swap is waiting: the new pictures of the frames in view, held next to the old ones. With the defaults that is at most about 64 sharp pictures (about 1.3 MB for a 1440 by 900 screen, 0.3 MB for a phone) and the middle ones for the rest of the view, a few tens of megabytes at the very most. Nothing is kept once the swap is done.
+
+The rule behind it is that a frame that has shown a picture never shows a blank for it again. `RefreshGate` in `refresh.ts` holds the rule and has no DOM in it.
 
 ### Providers
 

@@ -1,3 +1,4 @@
+import { RefreshGate } from "./refresh.js";
 import { MAX_ZOOM, MIN_ZOOM, clamp, fitRect, lerpCamera, unionRects, viewRect, zoomAt } from "./camera.js";
 import { FarRenderer, type FarColors, type FarFrame } from "./far-renderer.js";
 import { LodScheduler } from "./lod.js";
@@ -58,6 +59,9 @@ export type EngineFrame = FarFrame &
   /** The picture scale this frame is mounted for, or 0 for the full one. Set by the engine, cleared once taken. */
   want: number;
 };
+
+/** The three sizes of one frame's picture, as {@link CanvasEngine.store} makes them. */
+type Sizes = { tiny: Picture; thumb: Picture | null; preview: Picture | null };
 
 /** One frame the view layer must keep mounted, and how. */
 export type MountedFrame = { id: string; index: number; mode: "live" | "parked" | "staging" };
@@ -256,6 +260,10 @@ export class CanvasEngine {
   private settleListeners = new Set<(cam: Camera) => void>();
   private capturesInFlight = 0;
   private staticInFlight = 0;
+  /** Frames whose pictures are being made again. They keep their old pictures until the new ones are ready. */
+  private refresh = new RefreshGate<Sizes>();
+  /** Counts the times every picture was thrown out of date. A picture made for an earlier round is not kept. */
+  private round = 0;
   private warmOrder: number[] = [];
   private warmCursor = 0;
   private warmStart = 0;
@@ -532,6 +540,7 @@ export class CanvasEngine {
       f.thumb?.bitmap.close();
       f.preview?.bitmap.close();
     }
+    for (const sizes of this.refresh.clear()) closeSizes(sizes);
     this.selected = -1;
     this.frames.length = 0;
     this.byId.clear();
@@ -573,28 +582,52 @@ export class CanvasEngine {
     this.repaint();
   }
 
-  /** Drops every picture, for example after a theme change. They are taken again in the background. */
+  /**
+   * Every picture is out of date, for example after a theme change. They are made again in the background, the
+   * ones in view first. The old pictures stay on show until then, so nothing goes blank. The new ones for the
+   * frames in view appear together.
+   */
   invalidatePictures() {
+    this.round++;
+    for (const sizes of this.refresh.markAll(this.frames.filter((f) => f.tiny).map((f) => f.index))) closeSizes(sizes);
     for (const f of this.frames) {
-      f.tiny?.bitmap.close();
-      f.thumb?.bitmap.close();
-      f.preview?.bitmap.close();
-      f.tiny = null;
-      f.thumb = null;
-      f.preview = null;
       f.captured = false;
       f.dirty = false;
       f.failed = false;
-      if (f.tier === "picture") f.tier = "placeholder";
     }
-    this.thumbs.clear();
-    this.previews.clear();
     this.warmOrder.length = 0;
     this.warmCursor = 0;
     this.warmDone = null;
     this.warmStart = performance.now();
     this.upgrades = null;
     this.repaint();
+  }
+
+  /** The frames in view, for the refresh gate. */
+  private inView(): Set<number> {
+    return new Set(Array.from({ length: this.visibleCount }, (_, n) => this.visible[n]));
+  }
+
+  /** Shows the new pictures the refresh gate has let go. */
+  private show(list: [number, Sizes][]) {
+    for (const [i, sizes] of list) this.keep(i, sizes, true);
+    if (list.length) this.farDirty = true;
+  }
+
+  /** The nearest frame in view that waits for a new picture and is not mounted, or -1. */
+  private nextStale(): number {
+    let best = Infinity;
+    let next = -1;
+    for (let n = 0; n < this.visibleCount; n++) {
+      const f = this.frames[this.visible[n]];
+      if (!this.refresh.has(f.index) || f.el || f.capturing || f.failed || f.tier !== "picture") continue;
+      const d = Math.hypot((f.x + f.w / 2) * this.cam.z + this.cam.x - this.vw / 2, (f.y + f.h / 2) * this.cam.z + this.cam.y - this.vh / 2);
+      if (d < best) {
+        best = d;
+        next = f.index;
+      }
+    }
+    return next;
   }
 
   /* ----------------------------------------------------------------- reveal */
@@ -834,6 +867,7 @@ export class CanvasEngine {
     this.rebase();
     this.trimPictures();
     this.buildWarmOrder();
+    this.show(this.refresh.release(this.inView()));
     /* Drawn again at the true scale and at high quality now that nothing is moving. */
     this.repaint();
     for (const cb of this.settleListeners) cb({ ...this.cam });
@@ -1049,6 +1083,13 @@ export class CanvasEngine {
   private nextToStage(): number {
     const { frames, cfg } = this;
     if (this.revealPhase === "loading") return this.nextForFirstView();
+    /* A picture that is out of date and in view is made again before anything else, at the largest size it has. */
+    const stale = this.nextStale();
+    if (stale >= 0) {
+      const f = frames[stale];
+      f.want = f.preview?.scale ?? f.thumb?.scale ?? f.tiny?.scale ?? 0;
+      return stale;
+    }
     /* A size is only fetched when every visible frame can keep it. Otherwise it would be dropped and retaken forever. */
     const need = this.cam.z * this.dpr;
     const needPreview = need > cfg.thumbScale * 1.1 && this.cam.z < cfg.liveInScale + 0.2 && this.visibleCount <= cfg.maxPreviews;
@@ -1073,7 +1114,7 @@ export class CanvasEngine {
     while (this.warmCursor < this.warmOrder.length) {
       const i = this.warmOrder[this.warmCursor++];
       const f = frames[i];
-      if (!f.captured && !f.el && !f.capturing && f.tier === "placeholder") return i;
+      if (!f.captured && !f.el && !f.capturing && (f.tier === "placeholder" || f.tier === "picture")) return i;
     }
     return this.nextUpgrade();
   }
@@ -1085,7 +1126,7 @@ export class CanvasEngine {
     let next = -1;
     for (let n = 0; n < this.visibleCount; n++) {
       const f = frames[this.visible[n]];
-      if (f.captured || f.el || f.capturing || f.tier !== "placeholder") continue;
+      if (f.captured || f.el || f.capturing || (f.tier !== "placeholder" && !this.refresh.has(f.index))) continue;
       const d = Math.hypot((f.x + f.w / 2) * cam.z + cam.x - this.vw / 2, (f.y + f.h / 2) * cam.z + cam.y - this.vh / 2);
       if (d < best) {
         best = d;
@@ -1146,6 +1187,7 @@ export class CanvasEngine {
     this.capturesInFlight++;
     const frames = this.frames;
     const targets = list.map((i) => frames[i]);
+    const round = this.round;
     try {
       const items = list.map((i) => ({ frame: this.frames[i], el: this.frames[i].el, w: this.frames[i].w, h: this.frames[i].h }));
       const { pictures, timings } = await this.provider.captureMany(items, scale);
@@ -1153,7 +1195,7 @@ export class CanvasEngine {
         pictures.forEach((p) => p.bitmap.close());
         return;
       }
-      pictures.forEach((picture, k) => this.store(list[k], picture));
+      pictures.forEach((picture, k) => this.store(list[k], picture, round));
       const n = list.length;
       for (let k = 0; k < n; k++) this.recordCapture({ serializeMs: timings.serializeMs / n, decodeMs: timings.decodeMs / n, drawMs: timings.drawMs / n, totalMs: timings.totalMs / n, svgBytes: timings.svgBytes / n });
     } catch (error) {
@@ -1165,33 +1207,48 @@ export class CanvasEngine {
     }
   }
 
-  /** Keeps a new picture of a frame, in all three sizes. */
-  private store(i: number, picture: Picture) {
+  /** Keeps a new picture of a frame, in all three sizes. `round` is the round the picture was started in. */
+  private store(i: number, picture: Picture, round = this.round) {
     const f = this.frames[i];
+    /* Started before the pictures were last thrown out of date, so it shows the old look. The frame stays owed one. */
+    if (round !== this.round) {
+      picture.bitmap.close();
+      return;
+    }
     const { tinyScale, thumbScale, previewScale } = this.cfg;
     /* One drawing of the screen gives every size up to the one it was taken at. Each smaller one is the larger one halved. */
     const atPreview = picture.scale >= previewScale * 0.99;
     const atThumb = atPreview || picture.scale >= thumbScale * 0.99;
     const thumb = atPreview ? downscale(picture, thumbScale / previewScale, thumbScale) : atThumb ? picture : null;
     const tiny = thumb ? downscale(thumb, tinyScale / thumbScale, tinyScale) : picture;
-    f.tiny?.bitmap.close();
-    f.tiny = tiny;
-    if (thumb) {
-      f.thumb?.bitmap.close();
-      f.thumb = thumb;
-      this.thumbs.add(i);
-    }
-    if (atPreview) {
-      f.preview?.bitmap.close();
-      f.preview = picture;
-      this.previews.add(i);
-    }
+    const sizes: Sizes = { tiny, thumb, preview: atPreview ? picture : null };
     f.want = 0;
     f.captured = true;
     f.failed = false;
     if (f.tier === "placeholder") f.tier = "picture";
+    if (this.refresh.has(i)) this.show(this.refresh.arrive(i, sizes, this.inView()));
+    else this.keep(i, sizes, false);
     this.farDirty = true;
     if (this.previews.size > this.cfg.maxPreviews * 1.25 || this.thumbs.size > this.cfg.maxThumbs * 1.25) this.trimPictures();
+  }
+
+  /** Puts the sizes on the frame. `all` replaces every size, so none of the old look is left behind. */
+  private keep(i: number, sizes: Sizes, all: boolean) {
+    const f = this.frames[i];
+    f.tiny?.bitmap.close();
+    f.tiny = sizes.tiny;
+    if (sizes.thumb || all) {
+      f.thumb?.bitmap.close();
+      f.thumb = sizes.thumb;
+      if (sizes.thumb) this.thumbs.add(i);
+      else this.thumbs.delete(i);
+    }
+    if (sizes.preview || all) {
+      f.preview?.bitmap.close();
+      f.preview = sizes.preview;
+      if (sizes.preview) this.previews.add(i);
+      else this.previews.delete(i);
+    }
   }
 
   private buildWarmOrder() {
@@ -1224,6 +1281,7 @@ export class CanvasEngine {
     f.dirty = false;
     this.capturesInFlight++;
     if (fromFile) this.staticInFlight++;
+    const round = this.round;
     const useOwnFile = fromFile && !!f.picture && !f.touched && !f.staticFailed;
     try {
       let picture: Picture;
@@ -1241,7 +1299,7 @@ export class CanvasEngine {
         picture.bitmap.close();
         return;
       }
-      this.store(i, picture);
+      this.store(i, picture, round);
     } catch (error) {
       if (this.destroyed || this.frames[i] !== f) return;
       /* A missing file is not the end. The frame is pictured from the screen itself instead. */
@@ -1262,6 +1320,7 @@ export class CanvasEngine {
     const f = this.frames[i];
     f.captured = true;
     f.failed = true;
+    this.show(this.refresh.give(i, this.inView()));
     this.onPictureError?.(f, error);
   }
 
@@ -1484,6 +1543,13 @@ export class CanvasEngine {
     this.frameCount = 0;
     this.farDraws = 0;
   }
+}
+
+/** Frees the bitmaps of a set of sizes. */
+function closeSizes(sizes: Sizes) {
+  sizes.tiny.bitmap.close();
+  sizes.thumb?.bitmap.close();
+  sizes.preview?.bitmap.close();
 }
 
 /** Rounds the counts and puts the scales in order. Returns the same object. */
