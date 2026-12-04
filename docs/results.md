@@ -12,7 +12,7 @@ The spike's tables were written by its report script from raw JSON. The packaged
 Three names are used throughout:
 
 - **Engine** is this package.
-- **Today** is the tuned form of the usual approach: every screen mounted in one transformed parent with `will-change: transform`, the zoom published as the custom property `--z`, a fence that stops that property restyling every screen, and `content-visibility: auto`. It is what the project that commissioned the research shipped at the time.
+- **Today** is the tuned form of the usual approach: every screen mounted in one transformed parent with `will-change: transform`, the zoom published as the custom property `--z`, a fence that stops that property restyling every screen, and `content-visibility: auto`. It is a common, well tuned approach and a fair baseline.
 - **Naive** is every screen mounted in one transformed parent with `will-change: transform`, and nothing else.
 
 ## Part 1. The spike
