@@ -2,7 +2,7 @@ name: Publish
 
 # Publishes both packages to npm with trusted publishing (no token is stored).
 # Run it by hand from the Actions tab. Choose "next" for a pre-release or "latest" for a release.
-# Before the first run, each package must exist on npm and have this repository and this
+# Before the first run, each package must exist on npm (see docs/publishing.md) and have this repository and this
 # workflow file (publish.yml) set as its trusted publisher in the package settings.
 
 on:
@@ -33,15 +33,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm typecheck && pnpm test
-      - name: Publish
+      # Trusted publishing needs npm 11.5.1 or later. Node 22 ships an older npm.
+      - run: npm install -g npm@^11.5.1
+      - name: Pack with pnpm
+        # pnpm pack rewrites the workspace: ranges to real semver ranges. npm pack does not.
         run: |
           set -euo pipefail
-          for pkg in packages/core packages/react; do
-            name=$(node -p "require('./$pkg/package.json').name")
-            version=$(node -p "require('./$pkg/package.json').version")
+          for dir in core react; do
+            mkdir -p "$RUNNER_TEMP/tarballs/$dir"
+            (cd "packages/$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/tarballs/$dir")
+            tgz=$(ls "$RUNNER_TEMP"/tarballs/$dir/*.tgz)
+            if tar -xzOf "$tgz" package/package.json | grep -q 'workspace:'; then
+              echo "$tgz still has a workspace: range."
+              exit 1
+            fi
+          done
+      - name: Publish
+        # The core package goes first, because the React package depends on it.
+        run: |
+          set -euo pipefail
+          for dir in core react; do
+            tgz=$(ls "$RUNNER_TEMP"/tarballs/$dir/*.tgz)
+            manifest=$(tar -xzOf "$tgz" package/package.json)
+            name=$(echo "$manifest" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")
+            version=$(echo "$manifest" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already on npm. Skipping."
               continue
             fi
-            (cd "$pkg" && npm publish --access public --provenance --tag "${{ inputs.tag }}")
+            npm publish "$tgz" --access public --provenance --tag "${{ inputs.tag }}"
           done
