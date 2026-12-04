@@ -1,0 +1,49 @@
+{
+  "name": "open-infinite-canvas",
+  "version": "0.1.0",
+  "description": "An infinite canvas engine for hundreds of live screens. A few are awake, the rest are pictures. No framework, no runtime dependencies.",
+  "license": "MIT",
+  "author": "Matthew Stephens",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matthewlarn/open-infinite-canvas.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/matthewlarn/open-infinite-canvas/issues"
+  },
+  "homepage": "https://github.com/matthewlarn/open-infinite-canvas/tree/main/packages/core#readme",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./styles.css": "./dist/styles.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "infinite-canvas",
+    "canvas",
+    "zoom",
+    "pan",
+    "level-of-detail",
+    "virtualization",
+    "design-tools",
+    "figma-like"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}
