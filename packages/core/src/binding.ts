@@ -1,3 +1,4 @@
+import { holdUntilLoaded } from "./iframe.js";
 import { CanvasEngine, type EngineOptions, type MountedFrame } from "./engine.js";
 import { attachInput } from "./input.js";
 import { readingOrder, type Direction } from "./layout.js";
@@ -305,6 +306,7 @@ export function mountCanvas(container: HTMLElement, options: MountOptions): Moun
           iframe.title = frame.name;
           iframe.src = frame.src;
           el.appendChild(iframe);
+          holdUntilLoaded(iframe);
         } else cleanup = options.renderFrame(frame, el);
         host = { el, mode: m.mode, cleanup };
         hosts.set(m.id, host);

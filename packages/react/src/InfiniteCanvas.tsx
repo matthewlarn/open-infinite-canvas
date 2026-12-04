@@ -1,6 +1,6 @@
 import * as React from "react";
 import { createContext, memo, startTransition, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { connectCanvas, createCanvas, type CanvasConnection, type CanvasEngine, type EngineOptions, type FrameSpec, type MountedFrame, type Structure } from "open-infinite-canvas";
+import { connectCanvas, createCanvas, holdUntilLoaded, type CanvasConnection, type CanvasEngine, type EngineOptions, type FrameSpec, type MountedFrame, type Structure } from "open-infinite-canvas";
 
 /** Props for {@link InfiniteCanvas}. */
 export type InfiniteCanvasProps = {
@@ -150,6 +150,11 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
   );
 }
 
+/** Keeps the picture on show until the iframe's page has loaded. A ref callback, so it runs once when the iframe is made. */
+const holdPicture = (iframe: HTMLIFrameElement | null) => {
+  if (iframe) holdUntilLoaded(iframe);
+};
+
 const FrameHost = memo(function FrameHost({ frame, mode, engine, render }: { frame: FrameSpec; mode: MountedFrame["mode"]; engine: CanvasEngine; render: (frame: FrameSpec) => ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -161,7 +166,7 @@ const FrameHost = memo(function FrameHost({ frame, mode, engine, render }: { fra
     if (host.current) host.current.inert = mode !== "live";
     if (mode === "live") engine.shown(frame.id);
   }, [mode, engine, frame.id]);
-  const content = useMemo(() => (frame.src ? <iframe className="ic-iframe" src={frame.src} title={frame.name} /> : render(frame)), [render, frame]);
+  const content = useMemo(() => (frame.src ? <iframe ref={holdPicture} className="ic-iframe" src={frame.src} title={frame.name} /> : render(frame)), [render, frame]);
   const context = useMemo(() => ({ frame, mode }), [frame, mode]);
   return (
     <div ref={host} className="ic-frame" data-ic-frame={frame.id} data-mode={mode} style={{ width: frame.w, height: frame.h }}>

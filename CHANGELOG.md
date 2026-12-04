@@ -10,6 +10,7 @@ All notable changes to this project are written here. The format follows [Keep a
 
 ### Fixed
 
+- A screen in iframe mode no longer flashes white when it goes live. A new iframe is a white page until its document has loaded, and the frame covered its picture with it, so the screen showed a white box and then filled in, as if it were reloading. It happened whenever an iframe screen was mounted or came back after it was evicted. The picture now stays on show until the page inside has loaded (`holdUntilLoaded`, `data-ic-wait`). The demo runs four of its desktop screens this way, which is why it was seen on desktop screens.
 - A theme change, a new provider or `invalidatePictures()` no longer blanks the canvas. Every picture used to be thrown away at once, so every screen showed a placeholder until its new picture was made, about 1.7 s with 300 screens. The old pictures now stay on show. The frames in view are made again first, and their new pictures are swapped in together. A picture started before the last invalidation is dropped when it arrives.
 
 ### Changed

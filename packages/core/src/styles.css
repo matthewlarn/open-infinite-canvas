@@ -98,6 +98,11 @@
 .ic-viewport[data-ic-no-cv] .ic-frame[data-mode="staging"] { content-visibility: visible; visibility: hidden; }
 .ic-frame[data-mode="parked"] { display: none; }
 
+/* A screen in iframe mode whose page is still loading. Frame and iframe are see-through, so the picture on the far
+   canvas stays on show instead of a white page. The engine removes the mark once the page has loaded and painted. */
+.ic-frame[data-ic-wait] { background: transparent; }
+.ic-frame[data-ic-wait] > .ic-iframe { visibility: hidden; }
+
 /* Iframe mode. The iframe fills its frame. */
 .ic-iframe { display: block; width: 100%; height: 100%; border: 0; }
 

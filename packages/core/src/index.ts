@@ -15,6 +15,7 @@ export { MAX_ZOOM, MIN_ZOOM, clamp, fitRect, intersects, lerpCamera, screenToWor
 export { GridIndex } from "./spatial.js";
 export { LodScheduler, mountBudget, pickLive } from "./lod.js";
 export type { LodFrame, LodHooks, LodInput, LodResult, MountBudgetConfig } from "./lod.js";
+export { IFRAME_HOLD_MS, holdUntilLoaded } from "./iframe.js";
 export { layoutRows, neighbourIndex, readingOrder } from "./layout.js";
 export type { Direction, LayoutRowsOptions } from "./layout.js";
 

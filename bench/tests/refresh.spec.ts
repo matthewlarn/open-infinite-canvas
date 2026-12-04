@@ -27,3 +27,23 @@ test("invalidatePictures keeps the old pictures on show: no placeholder is drawn
   expect(result.draws).toBeGreaterThan(0);
   expect(result.remade, "every picture was made again").toBeGreaterThanOrEqual(120);
 });
+
+test("a screen in iframe mode keeps its picture on show until the page inside has loaded: no white page", async ({ page }) => {
+  /* The page inside each iframe takes 1.5 s to arrive. */
+  await page.route("**/*v=single*", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await page.goto("/?v=engine&n=12&isolate=2&hud=0");
+  await page.waitForFunction(() => window.__bench?.ready);
+  await page.evaluate(() => window.__engine.fitFrame("f0", { animate: false }));
+  const host = page.locator('.ic-frame[data-ic-frame="f0"]');
+  await expect(host.locator(":scope > iframe")).toHaveCount(1);
+  /* While the page loads the frame and its iframe are see-through, so the picture under them shows. */
+  await expect(host).toHaveAttribute("data-ic-wait", "");
+  expect(await host.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  expect(await host.locator(":scope > iframe").evaluate((el) => getComputedStyle(el).visibility)).toBe("hidden");
+  /* Once it has loaded the page shows. */
+  await expect(host).not.toHaveAttribute("data-ic-wait", "", { timeout: 15_000 });
+  expect(await host.locator(":scope > iframe").evaluate((el) => getComputedStyle(el).visibility)).toBe("visible");
+});

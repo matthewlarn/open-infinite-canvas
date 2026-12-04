@@ -35,6 +35,7 @@ A view layer is thin. It asks the engine which frames to mount and in which mode
 | `spatial.ts` | `GridIndex`, a uniform grid over frame rectangles |
 | `lod.ts` | `LodScheduler`, the level of detail scheduler. No DOM. |
 | `engine.ts` | `CanvasEngine`: the frame loop, settling, pictures, background work |
+| `iframe.ts` | `holdUntilLoaded`, which keeps a screen's picture on show while the page in its iframe loads |
 | `refresh.ts` | `RefreshGate`, which keeps old pictures on show and swaps the new ones in together. No DOM. |
 | `far-renderer.ts` | Draws pictures, placeholders, outlines and names on the far canvas |
 | `pictures/` | The providers: `html-in-canvas.ts`, `svg.ts`, `screenshot.ts`, and `auto.ts` which picks |
@@ -221,6 +222,7 @@ Give a frame a `src` and that one screen is an iframe instead.
 What to know:
 
 - The same tiers apply. The iframe is created when the frame is mounted and removed when it is evicted, so the page inside starts again.
+- While the page inside loads, the screen keeps showing its picture. The frame carries `data-ic-wait`, which makes the frame and its iframe see-through, so the picture on the far canvas shows and not a white page. One frame after the iframe's `load` event the page takes over. If `load` never comes it takes over after 4 seconds. Without this, a screen that went live, or came back after it was evicted, flashed white until its page arrived. `holdUntilLoaded(iframe)` does this, and both view layers call it.
 - A parked iframe is hidden. The page inside is not paused.
 - The SVG provider can picture a same-origin iframe by copying its document. It cannot see into a cross-origin one. Give such a frame a `picture`.
 - A staging iframe is not painted, so the page inside may not have rendered when its picture is taken. If a picture comes out empty, give the frame a `picture`.
