@@ -45,6 +45,11 @@ If TypeScript 6 cannot resolve the CSS import, add a file with `declare module "
 - `createCanvas(options)` makes the engine alone, for a view layer of your own.
 - `connectCanvas(engine, parts, options)` adds input, keyboard travel and announcements to that view layer.
 - `engine.reconfigure(patch)` changes any setting while the canvas runs, and `engine.getOptions()` reads them all back.
+- `engine.onCamera(cb)`, `worldToScreen`, `screenToWorld` and `frameRect(id)` let an overlay follow the world.
+- `engine.moveFrame(id, { x, y })` and `engine.onFrameMove(cb)` move frames, and the `input.frameDrag` option lets people do it by dragging a screen's name.
+- `input.keys` remaps the shortcut keys, and `input.tool` with `engine.setTool(tool)` switches between a pointer and a hand.
+
+All of these are opt in. They are described in [docs/host-integration.md](https://github.com/matthewlarn/open-infinite-canvas/blob/main/docs/host-integration.md).
 
 ## Links
 

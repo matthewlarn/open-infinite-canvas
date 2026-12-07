@@ -69,6 +69,8 @@ export type Settings = {
     panButton: "middle" | "right" | "none";
     spaceDrag: boolean;
     keyStep: number;
+    tool: "auto" | "select" | "hand";
+    frameDrag: boolean;
   };
   debug: {
     tiers: boolean;
@@ -106,7 +108,7 @@ export const DEFAULTS: Settings = {
   },
   pictures: { provider: "auto", smoothing: "auto", previewScale: DEFAULT_LOD.previewScale, warmup: true, reveal: "preloader", captureConcurrency: DEFAULT_LOD.captureConcurrency, fileLoadsMax: DEFAULT_LOD.fileLoadsMax },
   rendering: { farLayer: true, maxPixelRatio: 0, contentVisibility: true, motion: "system", willChange: "gesture", origin: "floating", farZoomSlack: 1.12 },
-  input: { panButton: DEFAULT_INPUT.panButton, spaceDrag: DEFAULT_INPUT.spaceDrag, keyStep: DEFAULT_INPUT.keyStep },
+  input: { panButton: DEFAULT_INPUT.panButton, spaceDrag: DEFAULT_INPUT.spaceDrag, keyStep: DEFAULT_INPUT.keyStep, tool: DEFAULT_INPUT.tool, frameDrag: DEFAULT_INPUT.frameDrag },
   debug: { tiers: false, outlines: false, hitBoxes: false, cells: false, hud: false },
 };
 
@@ -182,7 +184,7 @@ export function toEngine(s: Settings): EngineReconfigure {
       captureConcurrency: s.pictures.captureConcurrency,
       fileLoadsMax: s.pictures.fileLoadsMax,
     },
-    input: { wheel: s.camera.wheel, zoomSpeed: s.camera.zoomSpeed, inertia: s.camera.inertia, friction: s.camera.friction, panButton: s.input.panButton, spaceDrag: s.input.spaceDrag, keyStep: s.input.keyStep },
+    input: { wheel: s.camera.wheel, zoomSpeed: s.camera.zoomSpeed, inertia: s.camera.inertia, friction: s.camera.friction, panButton: s.input.panButton, spaceDrag: s.input.spaceDrag, keyStep: s.input.keyStep, tool: s.input.tool, frameDrag: s.input.frameDrag },
     warmup: s.pictures.warmup,
     reveal: s.pictures.reveal,
     pictureSmoothing: s.pictures.smoothing,

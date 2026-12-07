@@ -127,3 +127,12 @@
 @media (forced-colors: active) {
   .ic-frame { outline: 1px solid CanvasText; }
 }
+
+/*
+ * The hand. While `input.tool` is `hand`, or Space is held, the engine sets `data-ic-hand` on the viewport. Live
+ * screens and their iframes then stop taking the pointer, so a drag that starts over one pans the canvas. An iframe
+ * would otherwise keep every pointer event for its own document. Interactive parts of the host's own overlays
+ * (marked `data-ic-chrome`) are not touched.
+ */
+.ic-viewport[data-ic-hand] { cursor: grab; }
+.ic-viewport[data-ic-hand] .ic-frame { pointer-events: none; }

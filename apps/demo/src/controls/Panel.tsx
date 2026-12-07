@@ -257,6 +257,8 @@ export function Panel({ id, open, settings: s, set, actions, stats, benchmark, f
         <Choice name="panButton" label="Mouse button that pans anywhere" value={s.input.panButton} options={[["middle", "Middle"], ["right", "Right"], ["none", "None"]]} onChange={(v) => set("input", "panButton", v)} help="The left button always pans on empty canvas." />
         <Toggle name="spaceDrag" label="Hold Space and drag to pan" checked={s.input.spaceDrag} onChange={(v) => set("input", "spaceDrag", v)} />
         <Range name="keyStep" label="Arrow key step" value={s.input.keyStep} min={8} max={400} step={8} format={px} onChange={(v) => set("input", "keyStep", v)} help="With the canvas focused. Shift moves four times as far." />
+        <Choice name="tool" label="Drag tool" value={s.input.tool} options={[["auto", "Auto"], ["select", "Select"], ["hand", "Hand"]]} onChange={(v) => set("input", "tool", v)} help="Hand pans from everywhere, over live screens too. Select pans only from empty canvas. Auto pans from empty canvas and screens that are not live." />
+        <Toggle name="frameDrag" label="Move screens by dragging their names" checked={s.input.frameDrag} onChange={(v) => set("input", "frameDrag", v)} help="Escape cancels. Alt and an arrow key move the selected screen." />
       </Section>
 
       <Section title="Debug" summary={e ? `${stats!.fps} fps` : "Stats"}>

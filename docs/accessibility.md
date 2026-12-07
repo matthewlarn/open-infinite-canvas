@@ -29,6 +29,10 @@ Each line is checked by a test: the reading order by a unit test, the rest by Pl
 - **Keep text readable inside your screens.** The engine scales whole screens. It does not change what is in them.
 - **Mark overlay controls.** Anything you float over the canvas should carry `data-ic-chrome`, be at least 44 by 44 CSS pixels, and be reachable by keyboard.
 
+## Moving screens
+
+Dragging a screen's name is a pointer gesture, so it has a keyboard equivalent. With `input.frameDrag` on, Alt and an arrow key move the selected screen, from the canvas or from the list of screens. Shift moves it ten times as far. The list is put back in reading order once a move ends, focus stays on the screen that moved, and a screen reader hears that it moved and where it now sits in the order. Escape calls off a drag in progress.
+
 ## Known limits
 
 - **Pictures do not adapt.** In forced colours mode each live frame gets a real outline in a system colour, but pictures keep the colours they were taken with.

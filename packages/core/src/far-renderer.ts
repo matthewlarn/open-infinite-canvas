@@ -32,6 +32,9 @@ export type FarColors = {
   skeleton: string;
 };
 
+/** The narrowest a frame can be on screen and still show its name. Hit testing of names uses the same width. */
+export const LABEL_MIN_WIDTH = 96;
+
 /**
  * Draws every visible frame that is not live as a bitmap on one canvas a little larger than the viewport.
  *
@@ -135,7 +138,7 @@ export class FarRenderer {
     for (let n = 0; n < count; n++) {
       const f = frames[visible[n]];
       const sw = f.w * z;
-      if (sw < 96) continue;
+      if (sw < LABEL_MIN_WIDTH) continue;
       const sx = snap(f.x * z + cam.x);
       const sy = snap(f.y * z + cam.y);
       if (sy < 4 - o) continue;

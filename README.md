@@ -87,9 +87,15 @@ More detail is in [docs/architecture.md](docs/architecture.md).
 | Tab, then the arrow keys | Move between screens |
 | Enter | Open the selected screen and move focus into it |
 | Escape | Come back out |
-| Plus, minus, 0, 1, 2 | Zoom in, zoom out, 100%, fit everything, fit the selection |
+| Plus, minus, 0, 1, 2 | Zoom in, zoom out, 100%, fit everything, fit the selection. A host can change these keys. |
+| Drag a screen's name, with `frameDrag` on | Move that screen. Escape cancels. |
+| Alt and an arrow key, with `frameDrag` on | Move the selected screen |
 
 People who ask for reduced motion get jumps in place of glides. Accessibility notes are in [docs/accessibility.md](docs/accessibility.md).
+
+## Building on top of it
+
+An app that draws its own interface over the canvas can read the camera on every frame (`engine.onCamera`), turn world points into screen points (`worldToScreen`, `screenToWorld`, `frameRect`), let people move screens (`frameDrag`, `moveFrame`, `onFrameMove`), remap the shortcut keys (`input.keys`) and switch between a pointer and a hand (`input.tool`, `setTool`). All of it is opt in. See [docs/host-integration.md](docs/host-integration.md).
 
 ## Try it on your laptop
 
@@ -121,7 +127,7 @@ The Playwright scripts use a Chromium that is already installed. Set `PLAYWRIGHT
 
 ## Not built
 
-Comments, device frames, a developer bar and design handoff are out of scope. Frames cannot be dragged, and there is no marquee selection. Touch input is written but untested. Nothing here has been tried with a real screen reader yet.
+Comments, device frames, a developer bar and design handoff are out of scope. Frames can be dragged by their names, but they cannot be resized, and there is no marquee selection. Touch input is written but untested. Nothing here has been tried with a real screen reader yet.
 
 ## Licence
 

@@ -1,6 +1,6 @@
 import { holdUntilLoaded } from "./iframe.js";
-import { CanvasEngine, type EngineOptions, type MountedFrame } from "./engine.js";
-import { attachInput } from "./input.js";
+import { CanvasEngine, type EngineOptions, type FrameMovePhase, type MountedFrame } from "./engine.js";
+import { attachInput, moveFrameByKey } from "./input.js";
 import { readingOrder, type Direction } from "./layout.js";
 import type { FrameSpec } from "./types.js";
 
@@ -28,6 +28,12 @@ export type ConnectOptions = {
   label: string;
   /** Called when the selected frame changes, by pointer or by keyboard. */
   onSelect?: (id: string | null) => void;
+  /**
+   * Called as a frame moves, by a drag on its name or by Alt and an arrow key (with `input.frameDrag` on), or by
+   * `engine.moveFrame`. `move` comes with every step of a drag, `end` when it is dropped or after a key press, and
+   * `cancel` when Escape put the frame back. Save positions on `end`.
+   */
+  onFrameMove?: (id: string, pos: { x: number; y: number }, phase: FrameMovePhase) => void;
 };
 
 /** What {@link connectCanvas} returns. */
@@ -54,6 +60,8 @@ const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "righ
  * - Focus on an entry selects that screen, rings it, pans it into view and announces its name and position.
  * - Enter or Space opens the screen and moves focus to its first control once it is live.
  * - Escape inside a live screen returns focus to that screen's entry.
+ * - With `input.frameDrag` on, Alt and an arrow key move the focused screen, and the list is put back in reading
+ *   order once a screen has moved.
  */
 export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options: ConnectOptions): CanvasConnection {
   const { viewport, world, list, status } = parts;
@@ -78,6 +86,33 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
     options.onSelect?.(id);
   };
 
+  /* After a frame has moved the reading order may be different. The buttons are put in the new order, and focus
+     stays on the one that had it. Reading order is only worked out when a move ends, never during a drag. */
+  const reorder = (id: string, phase: FrameMovePhase) => {
+    if (phase === "move") return;
+    const next = readingOrder(engine.frames);
+    if (next.length === order.length && next.every((x, i) => x === order[i])) return;
+    order = next;
+    const focused = doc.activeElement;
+    for (const [i, key] of order.entries()) {
+      const button = buttons.get(key);
+      if (!button) continue;
+      button.setAttribute("aria-posinset", String(i + 1));
+      list.appendChild(button.parentElement!);
+    }
+    if (focused && list.contains(focused)) {
+      restoring = true;
+      (focused as HTMLElement).focus({ preventScroll: true });
+      restoring = false;
+    }
+    const f = engine.get(id);
+    if (f && phase === "end") status.textContent = `${names.get(id) ?? "Screen"} moved. Screen ${order.indexOf(id) + 1} of ${order.length}.`;
+  };
+  const offMove = engine.onFrameMove((id, pos, phase) => {
+    reorder(id, phase);
+    options.onFrameMove?.(id, pos, phase);
+  });
+
   const detachInput = attachInput(engine, viewport, {
     isInteractive: (t) => !!t.closest('.ic-frame[data-mode="live"], [data-ic-chrome]'),
     onSelect: select,
@@ -90,9 +125,11 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
   };
   const hostOf = (id: string) => world.querySelector<HTMLElement>(`.ic-frame[data-ic-frame="${CSS.escape(id)}"][data-mode="live"]`);
 
+  /** True while focus is being put back after the list was reordered. It must not announce or move the camera. */
+  let restoring = false;
   const onFocusIn = (e: FocusEvent) => {
     const id = idOf(e.target);
-    if (!id) return;
+    if (!id || restoring) return;
     select(id);
     engine.reveal(id);
     status.textContent = `${names.get(id) ?? "Screen"}. Screen ${order.indexOf(id) + 1} of ${order.length}.`;
@@ -100,8 +137,10 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
 
   const onListKey = (e: KeyboardEvent) => {
     const id = idOf(e.target);
-    if (!id || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!id) return;
     const dir = ARROWS[e.key];
+    if (moveFrameByKey(engine, e, id)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (dir) {
       focusItem(engine.neighbour(id, dir)?.id);
     } else if (e.key === "Home") {
@@ -185,6 +224,7 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
       setTabStop(null);
     },
     destroy() {
+      offMove();
       offReveal();
       cancelAnimationFrame(opening);
       detachInput();
@@ -211,6 +251,8 @@ export type MountOptions = EngineOptions & {
   renderFrame: (frame: FrameSpec, host: HTMLElement) => void | (() => void);
   /** Called when the selected frame changes. */
   onSelect?: (id: string | null) => void;
+  /** Called as a frame moves. See {@link ConnectOptions.onFrameMove}. */
+  onFrameMove?: ConnectOptions["onFrameMove"];
 };
 
 /** What {@link mountCanvas} returns. */
@@ -218,7 +260,10 @@ export type MountedCanvas = {
   engine: CanvasEngine;
   /** The viewport element that was added to the container. */
   element: HTMLElement;
-  /** Replaces the frames. */
+  /**
+   * Gives the canvas new frames. If only some positions changed, those frames move in place and nothing else is
+   * touched. Anything else replaces every frame.
+   */
   setFrames(frames: readonly FrameSpec[]): void;
   /** Unmounts every screen, removes the viewport and destroys the engine. */
   destroy(): void;
@@ -267,7 +312,7 @@ export function mountCanvas(container: HTMLElement, options: MountOptions): Moun
 
   const engine = new CanvasEngine(options);
   engine.mount(viewport, world, far);
-  const connection = connectCanvas(engine, { viewport, world, list, status }, { label: options.label, onSelect: options.onSelect });
+  const connection = connectCanvas(engine, { viewport, world, list, status }, { label: options.label, onSelect: options.onSelect, onFrameMove: options.onFrameMove });
 
   let byId = new Map<string, FrameSpec>();
   const hosts = new Map<string, { el: HTMLElement; mode: MountedFrame["mode"]; cleanup: void | (() => void) }>();
@@ -323,6 +368,10 @@ export function mountCanvas(container: HTMLElement, options: MountOptions): Moun
   const unsubscribe = engine.subscribe(render);
 
   const setFrames = (frames: readonly FrameSpec[]) => {
+    if (engine.updateFrames(frames)) {
+      byId = new Map(frames.map((f) => [f.id, f]));
+      return;
+    }
     for (const id of [...hosts.keys()]) unmount(id);
     byId = new Map(frames.map((f) => [f.id, f]));
     engine.setFrames(frames);

@@ -1,16 +1,19 @@
 import { RefreshGate } from "./refresh.js";
-import { MAX_ZOOM, MIN_ZOOM, clamp, fitRect, lerpCamera, unionRects, viewRect, zoomAt } from "./camera.js";
-import { FarRenderer, type FarColors, type FarFrame } from "./far-renderer.js";
+import { MAX_ZOOM, MIN_ZOOM, clamp, fitRect, lerpCamera, screenToWorld, unionRects, viewRect, worldToScreen, zoomAt } from "./camera.js";
+import { FarRenderer, LABEL_MIN_WIDTH, type FarColors, type FarFrame } from "./far-renderer.js";
 import { LodScheduler } from "./lod.js";
 import { autoProvider } from "./pictures/auto.js";
 import { loadScreenshot } from "./pictures/screenshot.js";
 import { PLAIN_MEMORY, type CaptureTimings, type Picture, type PictureProvider } from "./pictures/types.js";
 import { neighbourIndex, type Direction } from "./layout.js";
 import { GridIndex } from "./spatial.js";
-import { DEFAULT_INPUT, DEFAULT_LOD, type Camera, type FrameSpec, type InputConfig, type LodConfig, type Rect, type Tier } from "./types.js";
+import { DEFAULT_INPUT, DEFAULT_KEYS, DEFAULT_LOD, type Camera, type FrameSpec, type InputConfig, type InputPatch, type KeyAction, type KeyMap, type LodConfig, type Rect, type Tier, type Tool } from "./types.js";
 
 /** The default for `farZoomSlack`: the far canvas is drawn again once the zoom has changed by this factor. */
 const FAR_ZOOM_SLACK = 1.12;
+
+/** The height in screen pixels, above a frame, that counts as its name label. */
+const LABEL_BAND = 26;
 
 /** How long, in milliseconds, a scroll zoom takes to cover most of the way to where the scrolling asked for. */
 const ZOOM_GLIDE_MS = 70;
@@ -60,6 +63,9 @@ export type EngineFrame = FarFrame &
   want: number;
 };
 
+/** Where a frame move is. `move` while a gesture runs, `end` when it is done, `cancel` when it was called off and the frame is back where it started. */
+export type FrameMovePhase = "move" | "end" | "cancel";
+
 /** The three sizes of one frame's picture, as {@link CanvasEngine.store} makes them. */
 type Sizes = { tiny: Picture; thumb: Picture | null; preview: Picture | null };
 
@@ -98,7 +104,7 @@ export type EngineOptions = {
   /** Largest zoom. Defaults to 64, which is 6,400%. */
   maxZoom?: number;
   /** How pointer, wheel and keys move the camera. Anything left out comes from {@link DEFAULT_INPUT}. */
-  input?: Partial<InputConfig>;
+  input?: InputPatch;
   /** Highest device pixel ratio the far canvas is drawn at. A lower cap saves memory and drawing time on dense screens. 0, the default, means no cap. */
   maxPixelRatio?: number;
   /** False to hide the far canvas and stop drawing it. Only live screens are then seen. For measuring what it costs. Defaults to true. */
@@ -258,6 +264,12 @@ export class CanvasEngine {
   private structure: Structure = { version: 0, mounted: [] };
   private listeners = new Set<() => void>();
   private settleListeners = new Set<(cam: Camera) => void>();
+  private cameraListeners = new Set<(cam: Camera) => void>();
+  /** The camera the camera listeners last heard. */
+  private heardCam: Camera | null = null;
+  private moveListeners = new Set<(id: string, pos: { x: number; y: number }, phase: FrameMovePhase) => void>();
+  private toolListeners = new Set<(tool: Tool) => void>();
+  private scratch: number[] = [];
   private capturesInFlight = 0;
   private staticInFlight = 0;
   /** Frames whose pictures are being made again. They keep their old pictures until the new ones are ready. */
@@ -290,7 +302,7 @@ export class CanvasEngine {
 
   constructor(options: EngineOptions = {}) {
     this.cfg = normaliseLod({ ...DEFAULT_LOD, ...options.lod });
-    this.input = normaliseInput({ ...DEFAULT_INPUT, ...options.input });
+    this.input = normaliseInput({ ...DEFAULT_INPUT, ...options.input, keys: mergeKeys(DEFAULT_KEYS, options.input?.keys) });
     this.provider = options.provider ?? autoProvider();
     this.colors = options.colors;
     this.onPictureError = options.onPictureError;
@@ -371,7 +383,11 @@ export class CanvasEngine {
       if (changed("maxThumbs") || changed("maxPreviews")) this.trimPictures();
       repaint = true;
     }
-    if (patch.input) Object.assign(this.input, normaliseInput({ ...this.input, ...stripUndefined(patch.input) }));
+    if (patch.input) {
+      const tool = this.input.tool;
+      Object.assign(this.input, normaliseInput({ ...this.input, ...stripUndefined(patch.input), keys: mergeKeys(this.input.keys, patch.input.keys) }));
+      if (this.input.tool !== tool) this.toolChanged();
+    }
     if (patch.minZoom !== undefined || patch.maxZoom !== undefined) {
       const lo = Math.max(1e-4, patch.minZoom ?? this.opts.minZoom);
       const hi = Math.max(lo, patch.maxZoom ?? this.opts.maxZoom);
@@ -439,7 +455,7 @@ export class CanvasEngine {
   getOptions(): EngineSettings {
     return {
       lod: { ...this.cfg },
-      input: { ...this.input },
+      input: { ...this.input, keys: cloneKeys(this.input.keys) },
       provider: this.provider.name,
       minZoom: this.opts.minZoom,
       maxZoom: this.opts.maxZoom,
@@ -478,6 +494,7 @@ export class CanvasEngine {
     if (this.colors) this.far.colors = { ...this.far.colors, ...this.colors };
     if (!this.opts.farLayer) canvas.style.visibility = "hidden";
     viewport.toggleAttribute("data-ic-no-cv", !this.opts.contentVisibility);
+    viewport.dataset.icTool = this.input.tool;
     this.measure();
     this.resizeObserver = new ResizeObserver(() => {
       this.measure();
@@ -503,6 +520,9 @@ export class CanvasEngine {
     this.revealListeners.clear();
     this.listeners.clear();
     this.settleListeners.clear();
+    this.cameraListeners.clear();
+    this.moveListeners.clear();
+    this.toolListeners.clear();
     for (const f of this.frames) {
       f.tiny?.bitmap.close();
       f.thumb?.bitmap.close();
@@ -813,6 +833,37 @@ export class CanvasEngine {
     }
   }
 
+  /**
+   * Calls back with the camera once for every engine frame in which it changed, right after the world layer has
+   * been moved to it, so an overlay drawn from it sits exactly where the screens are. It is not called on a
+   * frame where nothing moved, and it needs no polling. Returns a function that stops the calls.
+   *
+   * @example
+   * const off = engine.onCamera(() => pin.style.transform = `translate(${engine.worldToScreen(x, y).x}px, ...)`);
+   */
+  onCamera(cb: (cam: Camera) => void) {
+    this.cameraListeners.add(cb);
+    return () => this.cameraListeners.delete(cb);
+  }
+
+  /** The screen point a world point is drawn at. Screen points are in CSS pixels from the viewport's top left corner. */
+  worldToScreen(wx: number, wy: number) {
+    return worldToScreen(this.cam, wx, wy);
+  }
+
+  /** The world point under a screen point. Screen points are in CSS pixels from the viewport's top left corner. */
+  screenToWorld(sx: number, sy: number) {
+    return screenToWorld(this.cam, sx, sy);
+  }
+
+  /** Where a frame is on screen, in CSS pixels from the viewport's top left corner, or null if there is no such frame. It may lie outside the viewport. */
+  frameRect(id: string): Rect | null {
+    const f = this.byId.get(id);
+    if (!f) return null;
+    const { cam } = this;
+    return { x: f.x * cam.z + cam.x, y: f.y * cam.z + cam.y, w: f.w * cam.z, h: f.h * cam.z };
+  }
+
   /** Fits a world rectangle in the viewport. With no rectangle, fits every frame and never zooms past 100%. */
   fit(rect?: Rect, options: { padding?: number; animate?: boolean; maxZoom?: number } = {}) {
     const r = rect ?? this.getBounds();
@@ -913,6 +964,7 @@ export class CanvasEngine {
     const tx = cam.x + this.originX * cam.z;
     const ty = cam.y + this.originY * cam.z;
     this.world.style.transform = `translate(${tx}px, ${ty}px) scale(${cam.z})`;
+    if (this.cameraListeners.size) this.emitCamera();
 
     this.visibleCount = this.index.query(viewRect(cam, this.vw, this.vh, this.cfg.marginPx), this.visible);
     const more = this.updateLod(t0);
@@ -954,6 +1006,14 @@ export class CanvasEngine {
     if (dt > this.tickMs.max) this.tickMs.max = dt;
     if (more || idle || loading || this.zoomGoal) this.invalidate();
     else this.lastFrameAt = 0;
+  }
+
+  /** Tells the camera listeners about the camera, if it is not the one they last heard. */
+  private emitCamera() {
+    const { cam, heardCam } = this;
+    if (heardCam && heardCam.x === cam.x && heardCam.y === cam.y && heardCam.z === cam.z) return;
+    this.heardCam = { ...cam };
+    for (const cb of this.cameraListeners) cb({ ...cam });
   }
 
   /** Draws the far canvas for the current camera. */
@@ -1417,6 +1477,113 @@ export class CanvasEngine {
     f.failed = false;
   }
 
+  /* ----------------------------------------------------------- moving frames */
+
+  /**
+   * Puts a frame at a new world position. Only that frame changes. Its pictures are kept, a live screen stays mounted
+   * with its state, and nothing is rebuilt. The grid index, the far canvas and the screen's place in the page follow at
+   * once, and the keyboard list is put in reading order again when the move ends.
+   *
+   * `phase` says what the move is for. A gesture sends `move` for each step and then `end`, or `cancel` if it was
+   * called off, in which case the frame is already back where it started. `end` is the default, for a one off move.
+   * Listeners hear every changed move, and every `end` and `cancel`, whether or not the position changed. See {@link CanvasEngine.onFrameMove}.
+   *
+   * @returns False if there is no such frame, or the position is not a number.
+   *
+   * @example
+   * engine.moveFrame("cart", { x: 1200, y: 0 });
+   */
+  moveFrame(id: string, pos: { x: number; y: number }, phase: FrameMovePhase = "end"): boolean {
+    const f = this.byId.get(id);
+    if (!f || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return false;
+    const changed = f.x !== pos.x || f.y !== pos.y;
+    if (changed) {
+      this.index.remove(f.index);
+      f.x = pos.x;
+      f.y = pos.y;
+      this.index.insert(f.index);
+      this.place(f);
+      this.repaint();
+    }
+    if (changed || phase !== "move") for (const cb of this.moveListeners) cb(id, { x: f.x, y: f.y }, phase);
+    return true;
+  }
+
+  /**
+   * Calls back when a frame moves, by a drag, by the keyboard or by `moveFrame`, with its id, its new world position
+   * and the phase. A host that saves positions saves on `end`. Returns a function that stops the calls.
+   */
+  onFrameMove(cb: (id: string, pos: { x: number; y: number }, phase: FrameMovePhase) => void) {
+    this.moveListeners.add(cb);
+    return () => this.moveListeners.delete(cb);
+  }
+
+  /**
+   * Applies a new list of frames in place if it is the same as the current one except that some frames have a new
+   * `x` or `y`. Those frames are moved with {@link CanvasEngine.moveFrame} and nothing else is touched, so a host
+   * that keeps positions in its own state can pass the new list without a flash.
+   *
+   * @returns True if the frames were moved. False if the list differs in any other way, and then nothing was
+   * done and the host should call {@link CanvasEngine.setFrames}.
+   */
+  updateFrames(specs: readonly FrameSpec[]): boolean {
+    const same = this.frames.length > 0 && specs.length === this.frames.length && specs.every((s, i) => {
+      const f = this.frames[i];
+      return s.id === f.id && s.w === f.w && s.h === f.h && s.name === f.name && s.group === f.group && s.src === f.src && s.picture === f.picture;
+    });
+    if (!same) return false;
+    for (const s of specs) if (s.x !== this.byId.get(s.id)!.x || s.y !== this.byId.get(s.id)!.y) this.moveFrame(s.id, s);
+    return true;
+  }
+
+  /**
+   * The frame whose name label is under a screen point, or null. The label is the name drawn above a frame, and
+   * it can be hit wherever it is drawn: not when the frame is too narrow on screen to show a name, and not over
+   * another frame. This is what a drag starts from when `input.frameDrag` is on.
+   */
+  labelAt(sx: number, sy: number): EngineFrame | null {
+    const { cam } = this;
+    const wx = (sx - cam.x) / cam.z;
+    const wy = (sy - cam.y) / cam.z;
+    if (this.index.hit(wx, wy) >= 0) return null;
+    const n = this.index.query({ x: wx, y: wy, w: 0, h: LABEL_BAND / cam.z }, this.scratch);
+    let best: EngineFrame | null = null;
+    for (let k = 0; k < n; k++) {
+      const f = this.frames[this.scratch[k]];
+      if (f.y <= wy || f.x > wx || f.x + f.w < wx || f.w * cam.z < LABEL_MIN_WIDTH) continue;
+      if (!best || f.index > best.index) best = f;
+    }
+    return best;
+  }
+
+  /* ------------------------------------------------------------------- tool */
+
+  /**
+   * Sets what a plain drag does. `select` leaves screens to the host and pans only from empty canvas, `hand`
+   * pans from everywhere, and `auto`, the default, is today's behaviour. Holding Space is a hand while it is held.
+   * While the hand is active the viewport carries `data-ic-hand`, and live screens and their iframes stop taking
+   * the pointer, so a drag over them pans.
+   */
+  setTool(tool: Tool) {
+    this.reconfigure({ input: { tool } });
+  }
+
+  /** The tool in force. */
+  getTool(): Tool {
+    return this.input.tool;
+  }
+
+  /** Calls back when the tool changes. Returns a function that stops the calls. */
+  onTool(cb: (tool: Tool) => void) {
+    this.toolListeners.add(cb);
+    return () => this.toolListeners.delete(cb);
+  }
+
+  private toolChanged() {
+    if (this.viewport) this.viewport.dataset.icTool = this.input.tool;
+    for (const cb of this.toolListeners) cb(this.input.tool);
+  }
+
   /* -------------------------------------------------------------- queries */
 
   /** The topmost frame under a screen point, or null. */
@@ -1571,7 +1738,20 @@ function normaliseInput(cfg: InputConfig): InputConfig {
   cfg.zoomSpeed = Math.max(0.0001, cfg.zoomSpeed);
   cfg.friction = Math.min(0.95, Math.max(0.005, cfg.friction));
   cfg.keyStep = Math.max(1, cfg.keyStep);
+  cfg.frameStep = Math.max(1, cfg.frameStep);
+  if (cfg.tool !== "select" && cfg.tool !== "hand") cfg.tool = "auto";
   return cfg;
+}
+
+/** `base` with the actions in `patch` replaced. Always a copy, so a caller's arrays are never shared with the engine. */
+function mergeKeys(base: KeyMap, patch: Partial<KeyMap> | undefined): KeyMap {
+  const out = cloneKeys(base);
+  if (patch) for (const action of Object.keys(out) as KeyAction[]) if (Array.isArray(patch[action])) out[action] = [...patch[action]!];
+  return out;
+}
+
+function cloneKeys(keys: KeyMap): KeyMap {
+  return { fit: [...keys.fit], zoomToSelection: [...keys.zoomToSelection], zoom100: [...keys.zoom100], zoomIn: [...keys.zoomIn], zoomOut: [...keys.zoomOut] };
 }
 
 /** The finite numbers of a partial config. A missing or broken field leaves the setting as it is. */

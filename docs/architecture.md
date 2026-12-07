@@ -39,7 +39,8 @@ A view layer is thin. It asks the engine which frames to mount and in which mode
 | `refresh.ts` | `RefreshGate`, which keeps old pictures on show and swaps the new ones in together. No DOM. |
 | `far-renderer.ts` | Draws pictures, placeholders, outlines and names on the far canvas |
 | `pictures/` | The providers: `html-in-canvas.ts`, `svg.ts`, `screenshot.ts`, and `auto.ts` which picks |
-| `input.ts` | Pointer, wheel, pinch and key handling |
+| `input.ts` | Pointer, wheel, pinch and key handling, frame drags and the hand |
+| `keys.ts` | `matchKey` and `keyAction`: reads a key such as `Shift+1` and matches it to an event. Pure. |
 | `binding.ts` | `connectCanvas` (keyboard list, focus, announcements) and `mountCanvas` (plain DOM view layer) |
 | `layout.ts` | `layoutRows`, `readingOrder`, `neighbourIndex`. Pure functions. |
 | `styles.css` | The few CSS rules the canvas needs |

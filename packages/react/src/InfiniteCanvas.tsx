@@ -1,10 +1,14 @@
 import * as React from "react";
 import { createContext, memo, startTransition, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { connectCanvas, createCanvas, holdUntilLoaded, type CanvasConnection, type CanvasEngine, type EngineOptions, type FrameSpec, type MountedFrame, type Structure } from "open-infinite-canvas";
+import { connectCanvas, createCanvas, holdUntilLoaded, type CanvasConnection, type CanvasEngine, type EngineOptions, type FrameMovePhase, type FrameSpec, type MountedFrame, type Structure } from "open-infinite-canvas";
 
 /** Props for {@link InfiniteCanvas}. */
 export type InfiniteCanvasProps = {
-  /** Every screen on the canvas. Keep the array's identity stable between renders, or every screen starts again. */
+  /**
+   * Every screen on the canvas. Keep the array's identity stable between renders, or every screen starts again.
+   * The exception is a new array that differs only in the `x` or `y` of some frames, for example after saving
+   * a move. Those frames are moved in place and nothing is rebuilt.
+   */
   frames: readonly FrameSpec[];
   /**
    * Draws one screen. Only called for frames the engine has decided to mount. Not called for a frame with
@@ -19,6 +23,13 @@ export type InfiniteCanvasProps = {
   onReady?: (engine: CanvasEngine) => void;
   /** Called when the selected frame changes, by pointer or by keyboard. */
   onSelect?: (id: string | null) => void;
+  /**
+   * Called as a frame moves, by a drag on its name or by Alt and an arrow key (with `options.input.frameDrag`
+   * on). `move` comes with every step of a drag, `end` when it is dropped or after a key press, and `cancel` when
+   * Escape put the frame back. Save positions on `end`. It is not called for a move that came from a new `frames`
+   * array, so saving a position and passing it back does not loop.
+   */
+  onFrameMove?: (id: string, pos: { x: number; y: number }, phase: FrameMovePhase) => void;
   /** Added to the viewport element. */
   className?: string;
   /** Added to the viewport element. */
@@ -77,7 +88,7 @@ const Activity: React.ComponentType<ActivityProps> = NativeActivity ?? (({ child
  * @example
  * <InfiniteCanvas label="Checkout redesign" frames={frames} renderFrame={(frame) => <Screen id={frame.id} />} />
  */
-export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, onSelect, className, style, children }: InfiniteCanvasProps) {
+export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, onSelect, onFrameMove, className, style, children }: InfiniteCanvasProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const far = useRef<HTMLCanvasElement>(null);
@@ -87,8 +98,10 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
   const [engine, setEngine] = useState<CanvasEngine | null>(null);
   const [structure, setStructure] = useState<Structure | null>(null);
   const byId = useMemo(() => new Map(frames.map((f) => [f.id, f])), [frames]);
-  const callbacks = useRef({ onReady, onSelect });
-  callbacks.current = { onReady, onSelect };
+  const callbacks = useRef({ onReady, onSelect, onFrameMove });
+  callbacks.current = { onReady, onSelect, onFrameMove };
+  /** True while a new `frames` array is being applied, so its moves are not reported back to the host. */
+  const applying = useRef(false);
   const first = useRef({ options, label, frames });
   first.current.frames = frames;
 
@@ -96,7 +109,7 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
   useLayoutEffect(() => {
     const made = createCanvas(first.current.options);
     made.mount(viewport.current!, world.current!, far.current!);
-    const connected = connectCanvas(made, { viewport: viewport.current!, world: world.current!, list: list.current!, status: status.current! }, { label: first.current.label, onSelect: (id) => callbacks.current.onSelect?.(id) });
+    const connected = connectCanvas(made, { viewport: viewport.current!, world: world.current!, list: list.current!, status: status.current! }, { label: first.current.label, onSelect: (id) => callbacks.current.onSelect?.(id), onFrameMove: (id, pos, phase) => (applying.current ? undefined : callbacks.current.onFrameMove?.(id, pos, phase)) });
     const unsubscribe = made.subscribe(() => startTransition(() => setStructure(made.getStructure())));
     made.setFrames(first.current.frames);
     connected.setFrames(first.current.frames);
@@ -124,6 +137,12 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
       return;
     }
     loaded.current = frames;
+    applying.current = true;
+    try {
+      if (engine.updateFrames(frames)) return;
+    } finally {
+      applying.current = false;
+    }
     engine.setFrames(frames);
     connection.current?.setFrames(frames);
     engine.fit(undefined, { animate: false });

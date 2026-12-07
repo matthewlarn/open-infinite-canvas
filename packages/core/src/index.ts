@@ -7,9 +7,11 @@
  * @packageDocumentation
  */
 export { CanvasEngine, createCanvas } from "./engine.js";
-export type { EngineFrame, EngineOptions, EngineReconfigure, EngineSettings, EngineStats, MountedFrame, Structure } from "./engine.js";
-export { DEFAULT_INPUT, DEFAULT_LOD } from "./types.js";
-export type { Camera, FrameSpec, InputConfig, LodConfig, Rect, Tier } from "./types.js";
+export type { EngineFrame, EngineOptions, EngineReconfigure, EngineSettings, EngineStats, FrameMovePhase, MountedFrame, Structure } from "./engine.js";
+export { DEFAULT_INPUT, DEFAULT_KEYS, DEFAULT_LOD } from "./types.js";
+export type { Camera, FrameSpec, InputConfig, InputPatch, KeyAction, KeyMap, LodConfig, Rect, Tier, Tool } from "./types.js";
+export { keyAction, matchKey } from "./keys.js";
+export type { KeyLike } from "./keys.js";
 
 export { MAX_ZOOM, MIN_ZOOM, clamp, fitRect, intersects, lerpCamera, screenToWorld, unionRects, viewRect, worldToScreen, zoomAt } from "./camera.js";
 export { GridIndex } from "./spatial.js";
@@ -19,7 +21,7 @@ export { IFRAME_HOLD_MS, holdUntilLoaded } from "./iframe.js";
 export { layoutRows, neighbourIndex, readingOrder } from "./layout.js";
 export type { Direction, LayoutRowsOptions } from "./layout.js";
 
-export { attachInput } from "./input.js";
+export { attachInput, moveFrameByKey } from "./input.js";
 export type { InputOptions } from "./input.js";
 export { FOCUSABLE, connectCanvas, mountCanvas } from "./binding.js";
 export type { CanvasConnection, CanvasParts, ConnectOptions, MountOptions, MountedCanvas } from "./binding.js";

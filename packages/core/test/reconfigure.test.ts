@@ -71,7 +71,7 @@ describe("CanvasEngine.reconfigure", () => {
     expect(input.keyStep).toBe(32);
     engine.reconfigure({ input: { wheel: "zoom", inertia: false, friction: 4, panButton: "right", spaceDrag: false, zoomSpeed: 0.02 } });
     expect(engine.input).toBe(input);
-    expect(engine.getOptions().input).toEqual({ wheel: "zoom", zoomSpeed: 0.02, inertia: false, friction: 0.95, panButton: "right", spaceDrag: false, keyStep: 32 });
+    expect(engine.getOptions().input).toEqual({ ...DEFAULT_INPUT, wheel: "zoom", zoomSpeed: 0.02, inertia: false, friction: 0.95, panButton: "right", spaceDrag: false, keyStep: 32 });
   });
 
   it("pulls the camera inside new zoom limits", () => {

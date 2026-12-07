@@ -123,6 +123,8 @@ Screenshot files come from `pnpm demo:shots`. It builds the demo and saves one P
 | Mouse button that pans anywhere | `input.panButton`: middle, right or none. The left button always pans on empty canvas. |
 | Hold Space and drag to pan | `input.spaceDrag` |
 | Arrow key step | `input.keyStep`. Shift moves four times as far. |
+| Drag tool | `input.tool`: auto, select or hand. Hand pans from everywhere, live screens and iframes included. |
+| Move screens by dragging their names | `input.frameDrag`. Escape cancels, and Alt with an arrow key moves the selected screen. Off by default. |
 
 ### Debug
 

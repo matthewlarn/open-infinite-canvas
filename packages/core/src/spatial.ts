@@ -44,6 +44,30 @@ export class GridIndex {
     }
   }
 
+  /**
+   * Takes frame `i` out of the cells its rectangle covers now. Call it before the rectangle changes, then call
+   * {@link GridIndex.insert} once it has. Only the cells the frame touches are visited.
+   */
+  remove(i: number) {
+    const r = this.rects[i];
+    const c = this.cell;
+    for (let cx = Math.floor(r.x / c); cx <= Math.floor((r.x + r.w) / c); cx++) {
+      for (let cy = Math.floor(r.y / c); cy <= Math.floor((r.y + r.h) / c); cy++) {
+        const k = this.key(cx, cy);
+        const list = this.cells.get(k);
+        if (!list) continue;
+        const at = list.indexOf(i);
+        if (at >= 0) list.splice(at, 1);
+        if (!list.length) this.cells.delete(k);
+      }
+    }
+  }
+
+  /** Puts frame `i` into the cells its rectangle covers now. */
+  insert(i: number) {
+    this.add(i, this.rects[i]);
+  }
+
   /** Indexes of every frame that touches `q`, written into `out`. Returns the count. */
   query(q: Rect, out: number[]): number {
     const c = this.cell;

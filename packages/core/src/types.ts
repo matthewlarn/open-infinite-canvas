@@ -110,6 +110,34 @@ export const DEFAULT_LOD: LodConfig = {
   fileLoadsMax: 6,
 };
 
+/** What a key can do. See {@link InputConfig.keys}. */
+export type KeyAction = "fit" | "zoomToSelection" | "zoom100" | "zoomIn" | "zoomOut";
+
+/** The keys that run each {@link KeyAction}. Each action takes a list, so one action can have several keys. */
+export type KeyMap = Record<KeyAction, string[]>;
+
+/**
+ * The default keys: 1 fits everything, 2 fits the selected screen, 0 goes to 100%, plus and equals zoom in, minus
+ * zooms out. A list of keys is the whole key set for its action, so spread these to add to them.
+ *
+ * @example
+ * createCanvas({ input: { keys: { fit: [...DEFAULT_KEYS.fit, "Shift+1"] } } });
+ */
+export const DEFAULT_KEYS: KeyMap = {
+  fit: ["1"],
+  zoomToSelection: ["2"],
+  zoom100: ["0"],
+  zoomIn: ["+", "="],
+  zoomOut: ["-"],
+};
+
+/**
+ * Which gesture a plain drag is. `auto`, the default, pans from empty canvas and from screens that are not live,
+ * and leaves live screens to handle their own pointer. `select` leaves every screen to the host, live or not, and
+ * only empty canvas pans. `hand` pans from everywhere, over live screens and iframes too.
+ */
+export type Tool = "auto" | "select" | "hand";
+
 /** How pointer, wheel and keys move the camera. Every field has a default in {@link DEFAULT_INPUT}. */
 export type InputConfig = {
   /**
@@ -129,9 +157,23 @@ export type InputConfig = {
   spaceDrag: boolean;
   /** Screen pixels an arrow key pans. Shift pans four times as far. */
   keyStep: number;
+  /** The keys of the canvas shortcuts. Each action's list replaces its default. An empty list turns the shortcut off. */
+  keys: KeyMap;
+  /** What a plain drag does. Change it while the canvas runs with `engine.setTool`. */
+  tool: Tool;
+  /**
+   * True to let people move screens. A drag that starts on a screen's name moves that screen, and Alt with an arrow
+   * key moves the selected one. Off by default.
+   */
+  frameDrag: boolean;
+  /** World pixels Alt and an arrow key move a screen. Shift moves ten times as far. */
+  frameStep: number;
 };
 
-/** The defaults: scroll pans, a short glide, the middle button and Space pan from anywhere, arrow keys pan 64 pixels. */
+/** The settings you pass in. Anything left out keeps its default, and `keys` may name only some actions. */
+export type InputPatch = Omit<Partial<InputConfig>, "keys"> & { keys?: Partial<KeyMap> };
+
+/** The defaults: scroll pans, a short glide, the middle button and Space pan from anywhere, arrow keys pan 64 pixels, screens stay where they are. */
 export const DEFAULT_INPUT: InputConfig = {
   wheel: "pan",
   zoomSpeed: 0.01,
@@ -140,4 +182,8 @@ export const DEFAULT_INPUT: InputConfig = {
   panButton: "middle",
   spaceDrag: true,
   keyStep: 64,
+  keys: DEFAULT_KEYS,
+  tool: "auto",
+  frameDrag: false,
+  frameStep: 10,
 };

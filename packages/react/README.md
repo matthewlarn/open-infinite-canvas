@@ -41,6 +41,8 @@ If TypeScript 6 cannot resolve the CSS import, add a file with `declare module "
 
 With React 19.2 or later a parked screen keeps its state and has its effects turned off, through `Activity`. With an older React a parked screen keeps its state and is hidden, and its effects go on running.
 
+A new `frames` array that differs only in the `x` or `y` of some frames moves those frames in place and rebuilds nothing. The `onFrameMove` prop is called as a frame moves, with `move`, `end` or `cancel`, when `options.input.frameDrag` is on. Save positions on `end`. See [docs/host-integration.md](https://github.com/matthewlarn/open-infinite-canvas/blob/main/docs/host-integration.md).
+
 Hooks: `useInfiniteCanvas()` returns the engine. `useFrame()` tells a screen whether it is live, parked or staging.
 
 ## Links
