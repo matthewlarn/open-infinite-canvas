@@ -16,6 +16,7 @@
  *
  * Options:
  *   --out <dir>       Where to write. Must be outside this repository and empty or missing. Required.
+ *   --tag <name>      Tag name for the artifact commit. Defaults to dist-v<version>. Use it when the version did not change.
  *   --skip-build      Reuse the existing dist folders.
  *   --allow-dirty     Do not refuse when the working tree has uncommitted changes.
  */
@@ -56,7 +57,7 @@ const packages = [
 const manifests = packages.map((p) => JSON.parse(readFileSync(join(root, p.dir, "package.json"), "utf8")));
 const version = manifests[0].version;
 if (manifests.some((m) => m.version !== version)) fail("the two packages have different versions.");
-const tag = `dist-v${version}`;
+const tag = value("--tag") ?? `dist-v${version}`;
 
 if (!flag("--skip-build")) {
   console.log("Building...");
