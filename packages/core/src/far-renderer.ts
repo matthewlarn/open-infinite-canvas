@@ -20,7 +20,7 @@ export type FarFrame = {
 export type FarColors = {
   /** The background of the canvas. */
   canvas: string;
-  /** The fill of a placeholder. */
+  /** The fill of a screen that is drawn live or as a picture. Also the colour of the bars in a placeholder. */
   surface: string;
   /** The hairline round every frame. */
   border: string;
@@ -28,8 +28,10 @@ export type FarColors = {
   label: string;
   /** The selection ring. */
   accent: string;
-  /** The bars inside a placeholder. */
+  /** The fill of a placeholder, the flat box drawn for a screen that has no picture yet. Defaults to `skeleton`. */
   skeleton: string;
+  /** Overrides the fill of a placeholder, if it should differ from `skeleton`. */
+  placeholder?: string;
 };
 
 /** The narrowest a frame can be on screen and still show its name. Hit testing of names uses the same width. */
@@ -150,15 +152,19 @@ export class FarRenderer {
 
   private placeholder(sx: number, sy: number, sw: number, sh: number) {
     const { ctx } = this;
-    ctx.fillStyle = this.colors.surface;
+    /* A neutral tone, not the screen's own white, so a screen that has no picture yet reads as one that is on its way
+       and not as a blank page. It is one fill, so it costs no more than the white did. */
+    ctx.fillStyle = this.colors.placeholder ?? this.colors.skeleton;
     ctx.fillRect(sx, sy, sw, sh);
     if (sw < 28) return;
-    /* A few bars, so an empty frame reads as a screen that is on its way and not as a hole. */
-    ctx.fillStyle = this.colors.skeleton;
+    /* A few bars, so it does not read as a hole either. */
+    ctx.fillStyle = this.colors.surface;
+    ctx.globalAlpha = 0.7;
     const pad = sw * 0.08;
     ctx.fillRect(sx + pad, sy + pad, sw - pad * 2, Math.max(2, sh * 0.06));
     const line = Math.max(1, sh * 0.022);
     for (let i = 0; i < 5; i++) ctx.fillRect(sx + pad, sy + pad + sh * (0.14 + i * 0.07), (sw - pad * 2) * (i % 2 ? 0.62 : 0.86), line);
+    ctx.globalAlpha = 1;
   }
 }
 

@@ -129,3 +129,17 @@ Two limits. A key press made while focus is inside an iframe goes to the iframe,
 const engine = createCanvas({ input: { tool: "select" } })
 window.addEventListener("keydown", (e) => e.key === "h" && engine.setTool("hand"))
 ```
+
+## Pictures for screens the engine cannot picture
+
+A screen in iframe mode (a frame with `src`) is pictured from the iframe's own document, which only works when the page is on the same origin. For a page on another origin the picture fails, `onPictureError` is called, and the frame stays a placeholder. A host that can make a snapshot, for example on a server, can hand it over:
+
+```ts
+engine.setFramePicture("dashboard", "/snapshots/dashboard.png")
+engine.setFramePicture("dashboard", await renderSnapshotBlob())
+engine.setFramePicture("dashboard", null) // take it away again
+```
+
+`setFramePicture(id, source)` takes an image address (`data:` and `blob:` addresses work), a `Blob`, or null, and returns false if there is no such frame. The image can be any size, and is fitted to the frame. It beats the frame's own `picture`, it survives `invalidatePictures`, and a picture of the screen itself never overwrites it. It replaces the old picture once it has loaded, so nothing flashes, and it can be called again whenever the snapshot is out of date. A `Blob` is turned into an address the engine revokes when it is replaced.
+
+Until a frame has a picture it is drawn as a placeholder, a flat neutral box with a few bars, in the far canvas's `skeleton` colour (override it with the `placeholder` colour in `colors`). It is no longer the screen's own white, so a screen that is on its way does not look like a blank page. It is a single fill, so it costs nothing extra to draw.

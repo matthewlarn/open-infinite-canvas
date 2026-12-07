@@ -358,3 +358,30 @@ test("hand: a drag that starts inside a live iframe pans the canvas, and without
     await p.close();
   }
 });
+
+test("pictures: an iframe screen that cannot be pictured is a neutral placeholder, and a supplied picture replaces it", async ({ browser }) => {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  type Pic = { get(id: string): { tiny: unknown; captured: boolean; failed: boolean } | null; stats(): { drawn: { placeholders: number } }; setFramePicture(id: string, s: string | null): boolean; invalidatePictures(): void };
+  const eng = <T,>(fn: (e: Pic) => T) => p.evaluate(`(${fn.toString()})(window.__canvas.engine)`) as Promise<T>;
+  try {
+    await p.goto(`http://127.0.0.1:${PORTS.demo}/vanilla.html`);
+    await p.waitForFunction(() => "__canvas" in window);
+    /* A page on another origin cannot be copied, so the screen has no picture to take. */
+    const other = `http://127.0.0.1:${PORTS.bench}/`;
+    await p.evaluate(`window.__canvas.setFrames([{ id: "far", name: "Another origin", x: 0, y: 0, w: 393, h: 852, src: ${JSON.stringify(other)} }, { id: "near", name: "Same page", x: 500, y: 0, w: 393, h: 852 }])`);
+    await p.waitForFunction(() => (window as unknown as { __canvas: { engine: Pic } }).__canvas.engine.get("far")!.failed, null, { timeout: 30_000 });
+    const before = await eng((e) => ({ tiny: !!e.get("far")!.tiny, captured: e.get("far")!.captured, placeholders: e.stats().drawn.placeholders }));
+    expect(before.tiny).toBe(false);
+    expect(before.captured).toBe(true);
+    expect(before.placeholders).toBeGreaterThanOrEqual(1);
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    await p.evaluate(`window.__canvas.engine.setFramePicture("far", ${JSON.stringify(png)})`);
+    await p.waitForFunction(() => !!(window as unknown as { __canvas: { engine: Pic } }).__canvas.engine.get("far")!.tiny, null, { timeout: 15_000 });
+    /* It survives every picture being thrown out of date. */
+    await eng((e) => e.invalidatePictures());
+    await sleep(1500);
+    expect(await eng((e) => !!e.get("far")!.tiny)).toBe(true);
+  } finally {
+    await p.close();
+  }
+});

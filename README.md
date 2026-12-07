@@ -95,7 +95,7 @@ People who ask for reduced motion get jumps in place of glides. Accessibility no
 
 ## Building on top of it
 
-An app that draws its own interface over the canvas can read the camera on every frame (`engine.onCamera`), turn world points into screen points (`worldToScreen`, `screenToWorld`, `frameRect`), let people move screens (`frameDrag`, `moveFrame`, `onFrameMove`), remap the shortcut keys (`input.keys`) and switch between a pointer and a hand (`input.tool`, `setTool`). All of it is opt in. See [docs/host-integration.md](docs/host-integration.md).
+An app that draws its own interface over the canvas can read the camera on every frame (`engine.onCamera`), turn world points into screen points (`worldToScreen`, `screenToWorld`, `frameRect`), let people move screens (`frameDrag`, `moveFrame`, `onFrameMove`), remap the shortcut keys (`input.keys`), switch between a pointer and a hand (`input.tool`, `setTool`) and hand over a picture for a screen the engine cannot picture (`setFramePicture`). All of it is opt in. See [docs/host-integration.md](docs/host-integration.md).
 
 ## Try it on your laptop
 

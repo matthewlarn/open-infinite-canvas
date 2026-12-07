@@ -56,6 +56,10 @@ export type EngineFrame = FarFrame &
   touched: boolean;
   /** True if the frame's build-time screenshot could not be loaded. */
   staticFailed: boolean;
+  /** The picture a host supplied with `setFramePicture`, which beats the frame's own `picture`. An address. */
+  supplied: string | null;
+  /** An address made from a supplied Blob, to be revoked when it is replaced. */
+  objectUrl: string | null;
   /** True if the last attempt at a picture failed. */
   failed: boolean;
   prio: number;
@@ -527,6 +531,7 @@ export class CanvasEngine {
       f.tiny?.bitmap.close();
       f.thumb?.bitmap.close();
       f.preview?.bitmap.close();
+      if (f.objectUrl) URL.revokeObjectURL(f.objectUrl);
     }
   }
 
@@ -555,6 +560,7 @@ export class CanvasEngine {
 
   /** Replaces every frame. Tiers and pictures start again. */
   setFrames(specs: readonly FrameSpec[]) {
+    for (const f of this.frames) if (f.objectUrl) URL.revokeObjectURL(f.objectUrl);
     for (const f of this.frames) {
       f.tiny?.bitmap.close();
       f.thumb?.bitmap.close();
@@ -580,6 +586,8 @@ export class CanvasEngine {
         captured: false,
         touched: false,
         staticFailed: false,
+        supplied: null,
+        objectUrl: null,
         failed: false,
         prio: 0,
         want: 0,
@@ -1326,11 +1334,53 @@ export class CanvasEngine {
     this.warmCursor = 0;
   }
 
+  /** The address of the picture a frame is given, not made: the host's, or the frame's own. */
+  private fileOf(f: EngineFrame): string | undefined {
+    return f.supplied ?? f.picture;
+  }
+
   /** True if this frame's picture can be made without mounting the screen. */
   private mountless(f: EngineFrame): boolean {
-    /* A build-time screenshot is used until somebody has used the screen. After that the screen itself is pictured. */
-    if (f.picture && !f.touched && !f.staticFailed) return true;
+    /* A picture from a file is used until somebody has used the screen. After that the screen itself is pictured.
+       A picture the host supplied is always used, because the host chose it. */
+    if (this.fileOf(f) && (!f.touched || f.supplied) && !f.staticFailed) return true;
     return this.provider.needsElement === false;
+  }
+
+  /**
+   * Gives a frame a picture that the host made, for example a snapshot of a screen that runs in an iframe on another
+   * origin, which the engine cannot picture itself. Such a screen is drawn as a neutral placeholder until it has one.
+   * The new picture replaces the old one once it has loaded, so nothing flashes. It beats the frame's own `picture`,
+   * survives `invalidatePictures`, and is not overwritten by a picture of the screen.
+   *
+   * @param source An image address (a `data:` or `blob:` address works), a `Blob`, or null to remove the supplied picture.
+   * @returns False if there is no such frame.
+   *
+   * @example
+   * engine.setFramePicture("dashboard", await snapshotOf("dashboard"));
+   */
+  setFramePicture(id: string, source: string | Blob | null): boolean {
+    const f = this.byId.get(id);
+    if (!f) return false;
+    if (f.objectUrl) URL.revokeObjectURL(f.objectUrl);
+    f.objectUrl = source instanceof Blob ? URL.createObjectURL(source) : null;
+    f.supplied = f.objectUrl ?? (typeof source === "string" ? source : null);
+    f.staticFailed = false;
+    f.touched = false;
+    f.failed = false;
+    f.captured = false;
+    /* The old tiny picture stays until the new one arrives. The larger sizes are dropped so none shows the old look. */
+    f.thumb?.bitmap.close();
+    f.preview?.bitmap.close();
+    f.thumb = f.preview = null;
+    this.thumbs.delete(f.index);
+    this.previews.delete(f.index);
+    this.warmDone = null;
+    this.warmStart = performance.now();
+    this.upgrades = null;
+    this.buildWarmOrder();
+    this.repaint();
+    return true;
   }
 
   private async capture(i: number, scale = this.frames[i].want || this.cfg.previewScale) {
@@ -1342,12 +1392,12 @@ export class CanvasEngine {
     this.capturesInFlight++;
     if (fromFile) this.staticInFlight++;
     const round = this.round;
-    const useOwnFile = fromFile && !!f.picture && !f.touched && !f.staticFailed;
+    const useOwnFile = fromFile && !!this.fileOf(f) && (!f.touched || !!f.supplied) && !f.staticFailed;
     try {
       let picture: Picture;
       if (useOwnFile) {
         const t0 = performance.now();
-        picture = await loadScreenshot(f.picture!, f.w, f.h, scale);
+        picture = await loadScreenshot(this.fileOf(f)!, f.w, f.h, scale);
         this.recordCapture({ serializeMs: 0, decodeMs: 0, drawMs: 0, totalMs: performance.now() - t0, svgBytes: 0 });
       } else {
         const result = await this.provider.capture({ frame: f, el: fromFile ? null : f.el, w: f.w, h: f.h }, scale);
@@ -1363,7 +1413,7 @@ export class CanvasEngine {
     } catch (error) {
       if (this.destroyed || this.frames[i] !== f) return;
       /* A missing file is not the end. The frame is pictured from the screen itself instead. */
-      if (useOwnFile && this.provider.needsElement !== false) {
+      if (useOwnFile && !f.supplied && this.provider.needsElement !== false) {
         f.staticFailed = true;
         this.onPictureError?.(f, error);
       } else this.fail(i, error);

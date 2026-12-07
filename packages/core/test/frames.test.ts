@@ -202,3 +202,51 @@ describe("tool", () => {
     expect(mountedEngine({ input: { tool: "lasso" as never } }).engine.getTool()).toBe("auto");
   });
 });
+
+describe("setFramePicture", () => {
+  const closeable = () => ({ bitmap: { close: vi.fn() }, w: 1, h: 1, scale: 0.1, bytes: 4 });
+
+  it("takes a picture, owes the frame a new one, and keeps the old small picture until it arrives", () => {
+    const { engine } = mountedEngine({}, [spec("a", 0, 0, { src: "a.html" })]);
+    expect(engine.setFramePicture("nope", "x.png")).toBe(false);
+    expect(engine.setFramePicture("a", "a.png")).toBe(true);
+    const f = engine.get("a")!;
+    expect(f.captured).toBe(false);
+    const old = closeable();
+    f.tiny = old as never;
+    const thumb = closeable();
+    f.thumb = thumb as never;
+    engine.setFramePicture("a", "b.png");
+    expect(f.tiny).toBe(old);
+    expect(old.bitmap.close).not.toHaveBeenCalled();
+    expect(f.thumb).toBeNull();
+    expect(thumb.bitmap.close).toHaveBeenCalled();
+    expect(f.supplied).toBe("b.png");
+  });
+
+  it("survives invalidatePictures, and null takes it away", () => {
+    const { engine } = mountedEngine({}, [spec("a", 0, 0, { src: "a.html" })]);
+    engine.setFramePicture("a", "a.png");
+    engine.invalidatePictures();
+    expect(engine.get("a")!.supplied).toBe("a.png");
+    engine.setFramePicture("a", null);
+    expect(engine.get("a")!.supplied).toBeNull();
+  });
+
+  it("does not make updateFrames think the frames differ", () => {
+    const { engine } = mountedEngine({}, [spec("a", 0, 0, { src: "a.html" })]);
+    engine.setFramePicture("a", "a.png");
+    expect(engine.updateFrames([spec("a", 90, 0, { src: "a.html" })])).toBe(true);
+  });
+
+  it("makes an address from a Blob and revokes it when replaced", () => {
+    const revoked: string[] = [];
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:0", revokeObjectURL: (u: string) => revoked.push(u) });
+    const { engine } = mountedEngine({}, [spec("a", 0, 0, { src: "a.html" })]);
+    engine.setFramePicture("a", new Blob(["x"]));
+    expect(engine.get("a")!.supplied).toBe("blob:0");
+    engine.setFramePicture("a", "plain.png");
+    expect(revoked).toEqual(["blob:0"]);
+    expect(engine.get("a")!.objectUrl).toBeNull();
+  });
+});
