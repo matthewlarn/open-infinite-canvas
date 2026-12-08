@@ -26,6 +26,12 @@
   --info-soft: #e0ebf8;
   --shadow: 0 1px 2px rgb(28 27 24 / 0.08), 0 4px 12px rgb(28 27 24 / 0.06);
   --ic-canvas: #ecebe6;
+  /* Presence colours. Each meets 3:1 against the canvas and the screens. A badge shape, not the colour, tells people from agents. */
+  --presence-1: #1f5fbf;
+  --presence-2: #a3470a;
+  --presence-3: #1b7a3a;
+  --presence-4: #7a3fc4;
+  --presence-5: #b3204a;
   --ic-border: #c4c1b8;
   --ic-label: #46443f;
   --ic-accent: #1d4f3b;
@@ -55,6 +61,11 @@
   --info-soft: #172a40;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px rgb(0 0 0 / 0.3);
   --ic-canvas: #0c0c0b;
+  --presence-1: #6ea8ff;
+  --presence-2: #ff9b5c;
+  --presence-3: #4fd17f;
+  --presence-4: #c29bff;
+  --presence-5: #ff7a9c;
   --ic-border: #45423b;
   --ic-label: #c9c5ba;
   --ic-accent: #93d9b6;

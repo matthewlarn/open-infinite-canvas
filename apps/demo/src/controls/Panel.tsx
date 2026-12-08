@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode, type RefObject } from "react";
+import type { PresenceItem } from "@open-infinite-canvas/react";
 import { TIER_COLOURS, type BenchmarkResult, type LiveStats } from "./instruments";
 import { PRESETS, type Group, type PresetName, type Settings } from "./settings";
 
@@ -27,6 +28,18 @@ export type PanelProps = {
   benchmark: { running: string | null; result: BenchmarkResult | null };
   frameCount: number;
   pictureErrors: number;
+  presence: PresencePanel;
+};
+
+/** What the Presence group shows and does. The list comes from `usePresenceList`. */
+export type PresencePanel = {
+  items: PresenceItem[];
+  following: string | null;
+  follow(id: string | null): void;
+  /** Why following last stopped, in words, or empty. */
+  note: string;
+  /** The Follow selector. The P key moves focus to it. */
+  controlRef: RefObject<HTMLSelectElement | null>;
 };
 
 /* ------------------------------------------------------------ fields */
@@ -119,7 +132,7 @@ const fixed = (n: number) => (v: number) => v.toFixed(n);
 
 /* ------------------------------------------------------------ panel */
 
-export function Panel({ id, open, settings: s, set, actions, stats, benchmark, frameCount, pictureErrors }: PanelProps) {
+export function Panel({ id, open, settings: s, set, actions, stats, benchmark, frameCount, pictureErrors, presence }: PanelProps) {
   const [screenNo, setScreenNo] = useState(1);
   const [copied, setCopied] = useState<string | null>(null);
   const note = async (what: string, job: Promise<boolean>) => setCopied((await job) ? `${what} copied.` : `${what} could not be copied. Select the text below and copy it by hand.`);
@@ -259,6 +272,55 @@ export function Panel({ id, open, settings: s, set, actions, stats, benchmark, f
         <Range name="keyStep" label="Arrow key step" value={s.input.keyStep} min={8} max={400} step={8} format={px} onChange={(v) => set("input", "keyStep", v)} help="With the canvas focused. Shift moves four times as far." />
         <Choice name="tool" label="Drag tool" value={s.input.tool} options={[["auto", "Auto"], ["select", "Select"], ["hand", "Hand"]]} onChange={(v) => set("input", "tool", v)} help="Hand pans from everywhere, over live screens too. Select pans only from empty canvas. Auto pans from empty canvas and screens that are not live." />
         <Toggle name="frameDrag" label="Move screens by dragging their names" checked={s.input.frameDrag} onChange={(v) => set("input", "frameDrag", v)} help="Escape cancels. Alt and an arrow key move the selected screen." />
+      </Section>
+
+      <Section title="Presence" summary={s.presence.count ? `${s.presence.count} at work` : "Off"}>
+        <p className="help">Simulated people and agents wander across the screens. A real host passes presence from its own server. This draws it, it does not send it.</p>
+        <Range name="presenceCount" label="People and agents" value={s.presence.count} min={0} max={5} step={1} format={(v) => (v === 0 ? "Off" : String(v))} onChange={(v) => set("presence", "count", v)} help="Off gives the engine no presence, so it draws nothing and keeps nothing." />
+        <Choice name="presenceMix" label="Who" value={s.presence.mix} options={[["mixed", "People and agents in turn"], ["humans", "People only"], ["agents", "Agents only"]]} onChange={(v) => set("presence", "mix", v)} help="People get a round badge, agents a diamond." />
+        <Range name="presenceEvery" label="Move every" value={s.presence.every} min={1} max={10} step={1} format={(v) => `${v} s`} onChange={(v) => set("presence", "every", v)} />
+        <div className="field">
+          <label htmlFor={`${id}-follow`}>Follow</label>
+          <select
+            id={`${id}-follow`}
+            name="follow"
+            ref={presence.controlRef}
+            value={presence.following ?? ""}
+            aria-describedby={`${id}-follow-help`}
+            onChange={(ev) => presence.follow(ev.currentTarget.value || null)}
+          >
+            <option value="">Nobody</option>
+            {presence.items.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.kind === "agent" ? `${p.label}, agent` : p.label}
+              </option>
+            ))}
+          </select>
+          <p id={`${id}-follow-help`} className="help">
+            The camera keeps their screens in view. A pan or zoom by hand stops it. With the canvas focused, P comes back here.
+          </p>
+          <p className="help" role="status" data-testid="follow-note">
+            {presence.note}
+          </p>
+        </div>
+        <Toggle name="presenceResting" label="Every second one is resting" checked={s.presence.resting} onChange={(v) => set("presence", "resting", v)} help="Resting is drawn quieter, with a dashed line, and the chip says so." />
+        <Toggle name="presenceCursors" label="Show cursors" checked={s.presence.cursors} onChange={(v) => set("presence", "cursors", v)} />
+        <Toggle name="presenceAnnounce" label="Announce changes to screen readers" checked={s.presence.announce} onChange={(v) => set("presence", "announce", v)} help="Joins, leaves and who is working on what, at most once every two seconds." />
+        <Toggle name="presenceDebug" label="Show presence as data" checked={s.presence.debug} onChange={(v) => set("presence", "debug", v)} />
+        {s.presence.debug ? (
+          <>
+            <p className="help" data-testid="presence-draws">
+              Presence drawings so far: {stats?.engine.presenceDraws ?? 0}. Following: {presence.following ?? "nobody"}.
+            </p>
+            <pre className="json" tabIndex={0} aria-label="Presence as data">
+              {JSON.stringify(
+                presence.items.map(({ id: pid, label, kind, status, frameNames, cursor, following }) => ({ id: pid, label, kind, status, frames: frameNames, cursor: cursor ? { x: Math.round(cursor.x), y: Math.round(cursor.y) } : null, following })),
+                null,
+                2,
+              )}
+            </pre>
+          </>
+        ) : null}
       </Section>
 
       <Section title="Debug" summary={e ? `${stats!.fps} fps` : "Stats"}>

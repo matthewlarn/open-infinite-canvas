@@ -72,6 +72,22 @@ export type Settings = {
     tool: "auto" | "select" | "hand";
     frameDrag: boolean;
   };
+  presence: {
+    /** How many people and agents are simulated, 0 to 5. 0 is off, and the engine is never given presence. */
+    count: number;
+    /** Who is simulated: people and agents in turn, only people, or only agents. */
+    mix: "mixed" | "humans" | "agents";
+    /** Seconds between moves. */
+    every: number;
+    /** True to give every participant a cursor. */
+    cursors: boolean;
+    /** True to set every second participant to resting. */
+    resting: boolean;
+    /** True to announce joins, leaves and work through a polite live region. */
+    announce: boolean;
+    /** True to show the presence list as data in the panel. */
+    debug: boolean;
+  };
   debug: {
     tiers: boolean;
     outlines: boolean;
@@ -109,10 +125,11 @@ export const DEFAULTS: Settings = {
   pictures: { provider: "auto", smoothing: "auto", previewScale: DEFAULT_LOD.previewScale, warmup: true, reveal: "preloader", captureConcurrency: DEFAULT_LOD.captureConcurrency, fileLoadsMax: DEFAULT_LOD.fileLoadsMax },
   rendering: { farLayer: true, maxPixelRatio: 0, contentVisibility: true, motion: "system", willChange: "gesture", origin: "floating", farZoomSlack: 1.12 },
   input: { panButton: DEFAULT_INPUT.panButton, spaceDrag: DEFAULT_INPUT.spaceDrag, keyStep: DEFAULT_INPUT.keyStep, tool: DEFAULT_INPUT.tool, frameDrag: DEFAULT_INPUT.frameDrag },
+  presence: { count: 0, mix: "mixed", every: 3, cursors: true, resting: false, announce: true, debug: false },
   debug: { tiers: false, outlines: false, hitBoxes: false, cells: false, hud: false },
 };
 
-/** A preset changes only the engine groups. Screens and debug overlays stay as they are. */
+/** A preset changes only the engine groups. Screens, presence and debug overlays stay as they are. */
 export type PresetName = "default" | "quality" | "speed" | "memory";
 type Patch = { [G in Group]?: Partial<Settings[G]> };
 

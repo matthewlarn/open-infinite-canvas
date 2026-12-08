@@ -1,14 +1,15 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { CanvasEngine, EngineOptions, FarColors, FrameSpec } from "open-infinite-canvas";
+import type { CanvasEngine, EngineOptions, FarColors, FollowReason, FrameSpec, Participant } from "open-infinite-canvas";
 import "open-infinite-canvas/styles.css";
-import { InfiniteCanvas } from "@open-infinite-canvas/react";
+import { InfiniteCanvas, usePresenceList } from "@open-infinite-canvas/react";
 import "./screens/demo.css";
 import "./app.css";
 import "./controls/panel.css";
 import { buildFrames, renderDemoFrame } from "./screens/registry";
 import { DebugOverlay, StatsSampler, runBenchmark, type BenchmarkResult, type LiveStats } from "./controls/instruments";
 import { Panel, type PanelActions } from "./controls/Panel";
+import { simulatePresence } from "./controls/presence-sim";
 import { DEFAULTS, PRESETS, applyPatch, clearSaved, encodeHash, loadSettings, makeProvider, saveSettings, toEngine, type Group, type PresetName, type Settings } from "./controls/settings";
 
 /**
@@ -180,6 +181,38 @@ function App() {
   const { tiers, hitBoxes, cells } = settings.debug;
   useEffect(() => overlay.current?.set({ tiers, hitBoxes, cells }), [tiers, hitBoxes, cells]);
 
+  /* Presence. The simulation runs only while the count is above 0. With 0 the engine is given an empty list once and
+     never draws presence. */
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const presenceKey = JSON.stringify(settings.presence);
+  const presenceFrames = engine ? frames : null;
+  useEffect(() => {
+    if (!engine || !presenceFrames) return;
+    const p = JSON.parse(presenceKey) as Settings["presence"];
+    if (!p.count) {
+      setParticipants([]);
+      return;
+    }
+    return simulatePresence(engine, p, setParticipants);
+  }, [engine, presenceFrames, presenceKey]);
+  const presenceItems = usePresenceList(engine);
+  const followRef = useRef<HTMLSelectElement>(null);
+  const [followNote, setFollowNote] = useState("");
+  useEffect(() => {
+    if (!engine) return;
+    const words: Record<FollowReason, string> = {
+      follow: "",
+      unfollow: "Stopped following.",
+      user: "Stopped following because you moved the camera.",
+      camera: "Stopped following because the camera was moved.",
+      left: "Stopped following because they left.",
+    };
+    const off = engine.onFollowChange((id, reason) => setFollowNote(id ? `Following ${engine.getPresence().find((p) => p.id === id)?.label ?? id}.` : words[reason]));
+    return () => {
+      off();
+    };
+  }, [engine]);
+
   const set = useCallback(<G extends Group, K extends keyof Settings[G]>(group: G, key: K, value: Settings[G][K]) => {
     setSettings((s) => ({ ...s, [group]: { ...s[group], [key]: value } }));
   }, []);
@@ -269,12 +302,23 @@ function App() {
           }}
           onPointerLeave={() => overlay.current?.setPointer(null)}
         >
-          <InfiniteCanvas frames={frames} renderFrame={renderDemoFrame} options={options} label="Harbor Street Tool Library, every screen" onReady={onReady}>
+          <InfiniteCanvas
+            frames={frames}
+            renderFrame={renderDemoFrame}
+            options={options}
+            label="Harbor Street Tool Library, every screen"
+            onReady={onReady}
+            presence={participants}
+            announcePresence={settings.presence.announce}
+            presenceControl={followRef}
+          >
             <Hud stats={stats} full={settings.debug.hud} />
           </InfiniteCanvas>
           <canvas ref={overlayCanvas} className="debug-overlay" aria-hidden="true" />
         </main>
-        <Panel id="controls" open={panelOpen} settings={settings} set={set} actions={actions} stats={stats} benchmark={bench} frameCount={frames.length} pictureErrors={pictureErrors} />
+        <Panel id="controls" open={panelOpen} settings={settings} set={set} actions={actions} stats={stats} benchmark={bench} frameCount={frames.length} pictureErrors={pictureErrors}
+          presence={{ items: presenceItems, following: presenceItems.find((p) => p.following)?.id ?? null, follow: (id) => engine?.follow(id), note: followNote, controlRef: followRef }}
+        />
       </div>
     </div>
   );
