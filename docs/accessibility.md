@@ -33,6 +33,16 @@ Each line is checked by a test: the reading order by a unit test, the rest by Pl
 
 Dragging a screen's name is a pointer gesture, so it has a keyboard equivalent. With `input.frameDrag` on, Alt and an arrow key move the selected screen, from the canvas or from the list of screens. Shift moves it ten times as far. The list is put back in reading order once a move ends, focus stays on the screen that moved, and a screen reader hears that it moved and where it now sits in the order. Escape calls off a drag in progress.
 
+## Presence
+
+When the host sets presence (see [presence.md](presence.md)):
+
+- **Identity never rests on colour.** A round badge is a person and a diamond is an agent, and every chip carries the label. Resting is said in words on the chip as well as drawn quieter.
+- **Announcements are polite and throttled.** With `announcePresence`, joins, leaves, "X is working on Y" and resting go through their own polite live region, at most once every two seconds by default, three sentences at most. Cursor moves are never announced.
+- **The follow control is the host's.** The library renders no buttons. With `presenceControl` given, P on the focused canvas moves focus to it. Without it, P is left alone.
+- **Following yields at once.** A pan, a zoom, a camera key or focus moving through the list of screens stops it. With reduced motion it jumps.
+- **The drawing is hidden from assistive technology.** The presence canvas is `aria-hidden`. The same facts are available as text through `PresenceList` and the live region.
+
 ## Known limits
 
 - **Pictures do not adapt.** In forced colours mode each live frame gets a real outline in a system colour, but pictures keep the colours they were taken with.

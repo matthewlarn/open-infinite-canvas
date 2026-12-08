@@ -38,7 +38,7 @@ The panel works from the keyboard. Each group is a disclosure you open with Ente
 | Max speed | 8 live screens. Small pictures, low smoothing, a pixel ratio of 1 and one picture at a time. |
 | Low memory | 8 live screens and none parked. Small caches and small pictures. A pixel ratio of 1. |
 
-A preset changes the engine groups only. Screens and debug overlays stay as they are.
+A preset changes the engine groups only. Screens, presence and debug overlays stay as they are.
 
 ## The groups
 
@@ -126,6 +126,23 @@ Screenshot files come from `pnpm demo:shots`. It builds the demo and saves one P
 | Drag tool | `input.tool`: auto, select or hand. Hand pans from everywhere, live screens and iframes included. |
 | Move screens by dragging their names | `input.frameDrag`. Escape cancels, and Alt with an arrow key moves the selected screen. Off by default. |
 
+### Presence
+
+Simulated people and agents wander across the screens on a timer, the way volunteers and agents would work through the tool library. The simulation lives in the demo (`apps/demo/src/controls/presence-sim.ts`). The library only draws what it is given. See [presence.md](presence.md).
+
+| Control | Range | Maps to |
+|---|---|---|
+| People and agents | Off, or 1 to 5 | How many participants the demo passes to the `presence` prop. Off passes an empty list, so the engine draws nothing and makes no layer. |
+| Who | People and agents in turn, people only, or agents only | `kind` on each participant. People are Rosa Delgado, Kenji Mori, Amara Okafor, Tomás Ruiz and Priya Nair. Agents go by the callsigns Scout, Ledger, Sweep, Relay and Bramble. |
+| Move every | 1 to 10 seconds | How often each participant steps to a neighbouring screen. Now and then one takes on a second screen. |
+| Follow | Nobody, or a participant | `engine.follow(id)`. It goes back to Nobody when a pan or zoom by hand stops following, and a note says why. |
+| Every second one is resting | On or off | `status: "resting"` on every second participant. Resting ones stay put. |
+| Show cursors | On or off | `cursor` on each participant that is not resting |
+| Announce changes to screen readers | On or off | The `announcePresence` prop |
+| Show presence as data | On or off | The presence list as JSON, the number of presence drawings and who is followed |
+
+With the canvas focused, P moves focus to the Follow selector. It is the demo's `presenceControl`.
+
 ### Debug
 
 | Control | What it shows |
@@ -158,6 +175,8 @@ The camera moves once per animation frame. The panel then shows frames a second,
 - The cap on one scroll step, fixed at 50 pixels, so a mouse wheel notch does not jump.
 
 ## Tests
+
+`bench/tests/presence.spec.ts` drives the Presence group: the simulation, the Follow selector, the P key, resting, the live region and the debug view.
 
 `bench/tests/controls.spec.ts` opens the panel, changes settings in every group, and checks that `engine.getOptions()` reports them. It also checks the wheel, the arrow key step, the overlay, the stats, the benchmark, saving and reloading, presets and Reset. It runs with `pnpm test:e2e`.
 

@@ -11,8 +11,10 @@ viewport (one element, owns every gesture)
 │                  moved by the compositor between drawings
 ├── screen list    one entry per frame, mounted or not
 │                  what a keyboard and a screen reader walk
-└── live layer     one transformed element
-                   holds only live, parked and staging frames as real DOM
+├── live layer     one transformed element
+│                  holds only live, parked and staging frames as real DOM
+└── presence       one <canvas> the size of the viewport, in screen pixels
+                   only while the host has set presence. See presence.md
 ```
 
 The engine has no framework in it. It owns:
@@ -24,6 +26,7 @@ The engine has no framework in it. It owns:
 5. **The far renderer.** One 2D canvas and one `drawImage` for each frame in view.
 6. **Input.** Wheel, pinch, drag, touch and keys.
 7. **Reading order and neighbours.** For the keyboard and for screen readers.
+8. **Presence and follow.** Who is working where, drawn over the screens, and a camera that can follow one of them. Off until the host sets presence.
 
 A view layer is thin. It asks the engine which frames to mount and in which mode, and tells the engine the element of each one. `@open-infinite-canvas/react` is one view layer. `mountCanvas` in the core is another, in plain DOM.
 
@@ -43,6 +46,7 @@ A view layer is thin. It asks the engine which frames to mount and in which mode
 | `keys.ts` | `matchKey` and `keyAction`: reads a key such as `Shift+1` and matches it to an event. Pure. |
 | `binding.ts` | `connectCanvas` (keyboard list, focus, announcements) and `mountCanvas` (plain DOM view layer) |
 | `layout.ts` | `layoutRows`, `readingOrder`, `neighbourIndex`. Pure functions. |
+| `presence.ts` | The presence list, what changed, the layout of outlines, chips, cursors and edge indicators, `framesToCamera` and `followCamera`. All pure except `PresenceLayer`, which draws. |
 | `styles.css` | The few CSS rules the canvas needs |
 
 ## The four tiers
@@ -166,6 +170,7 @@ The engine draws only when something changed. One engine frame does this:
 3. Runs the scheduler, which moves a few frames between tiers.
 4. If the camera is still, does one small unit of background work.
 5. Moves the far canvas, or draws it again.
+6. If there is presence, draws the presence layer again when the camera or the presence changed. With no presence this is one check of a null field.
 
 The far canvas is retained. It is a little larger than the viewport, so a pan or a small zoom only moves it, which the compositor does without the main thread. It is drawn again when moving it would uncover an edge, when the zoom has changed by more than 12%, when a picture arrives, and when the view settles.
 
@@ -230,6 +235,12 @@ What to know:
 - Events inside an iframe do not reach the canvas. Scroll and pinch over a live iframe go to the page inside it.
 - Each iframe loads its own copy of whatever it points at. In the spike, 300 iframes used 938 MB against 420 MB for one document. Use the mode for the screens that need it.
 
+## Presence
+
+Presence is drawn in screen pixels on its own canvas, above the live layer, not as DOM inside it. A participant's outline and chip are worked out from the frames they name, looked up by id, and checked against the view. So a drawing costs a few lookups for each participant, whatever the number of screens. The canvas is made with the first participant and removed with the last.
+
+Following is a short glide of its own, separate from `animateTo`. Every public camera call stops it first, and the input handlers call `userCamera()` before they move the camera, so a person always wins. See [presence.md](presence.md).
+
 ## What is not built
 
 - Anchors and a chrome layer, for things pinned to a point on a frame at a constant size.
@@ -238,3 +249,4 @@ What to know:
 - A portal container for each frame, so a dialog opened in a screen renders inside its frame.
 - Pictures kept on disk between visits.
 - Comments, device frames, a developer bar and design handoff, which are out of scope for this package.
+- Sharing presence between people. The engine draws presence the host supplies. It has no network or CRDT layer.

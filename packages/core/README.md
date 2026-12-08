@@ -49,6 +49,7 @@ If TypeScript 6 cannot resolve the CSS import, add a file with `declare module "
 - `engine.moveFrame(id, { x, y })` and `engine.onFrameMove(cb)` move frames, and the `input.frameDrag` option lets people do it by dragging a screen's name.
 - `input.keys` remaps the shortcut keys, and `input.tool` with `engine.setTool(tool)` switches between a pointer and a hand.
 - `engine.setFramePicture(id, source)` supplies a picture for a frame the engine cannot picture, such as an iframe on another origin.
+- `engine.setPresence(participants)` draws who is working on the canvas, people and agents, and `engine.follow(id)` keeps one of them in view. `framesToCamera` is the fit maths. It draws presence the host supplies and sends nothing. See [docs/presence.md](https://github.com/matthewlarn/open-infinite-canvas/blob/main/docs/presence.md).
 
 All of these are opt in. They are described in [docs/host-integration.md](https://github.com/matthewlarn/open-infinite-canvas/blob/main/docs/host-integration.md).
 

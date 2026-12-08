@@ -90,12 +90,36 @@ More detail is in [docs/architecture.md](docs/architecture.md).
 | Plus, minus, 0, 1, 2 | Zoom in, zoom out, 100%, fit everything, fit the selection. A host can change these keys. |
 | Drag a screen's name, with `frameDrag` on | Move that screen. Escape cancels. |
 | Alt and an arrow key, with `frameDrag` on | Move the selected screen |
+| P | Move focus to the host's follow control, if it gave one |
 
 People who ask for reduced motion get jumps in place of glides. Accessibility notes are in [docs/accessibility.md](docs/accessibility.md).
 
 ## Building on top of it
 
 An app that draws its own interface over the canvas can read the camera on every frame (`engine.onCamera`), turn world points into screen points (`worldToScreen`, `screenToWorld`, `frameRect`), let people move screens (`frameDrag`, `moveFrame`, `onFrameMove`), remap the shortcut keys (`input.keys`), switch between a pointer and a hand (`input.tool`, `setTool`) and hand over a picture for a screen the engine cannot picture (`setFramePicture`). All of it is opt in. See [docs/host-integration.md](docs/host-integration.md).
+
+## Presence and follow
+
+Show who is working on the canvas, people and agents alike. Each participant gets an outline on the screens they work on, a chip with their label and a badge, and an optional cursor. A round badge is a person and a diamond is an agent, so nobody is told apart by colour alone. Someone whose work is out of view gets a chip on the edge of the canvas that points the way.
+
+```tsx
+<InfiniteCanvas
+  label="Checkout redesign"
+  frames={frames}
+  renderFrame={renderFrame}
+  presence={[
+    { id: "u-rosa", label: "Rosa Delgado", kind: "human", color: "--presence-1", frameIds: ["cart"] },
+    { id: "agent-scout", label: "Scout", kind: "agent", color: "--presence-2", frameIds: ["checkout"] },
+  ]}
+  announcePresence
+/>
+```
+
+Call `engine.follow(id)` and the camera keeps that participant's screens in view. A pan or zoom by hand stops it, and `onFollowChange` says why. With reduced motion the camera jumps. `PresenceList` hands your app the list as data, so you build the follow buttons in your own style. `announcePresence` reads joins, leaves and who is working on what through a polite live region, a few seconds apart at most.
+
+Presence is off by default. With none set, nothing is drawn and no element is made. It is drawn in screen pixels, so it costs the same at a thousand screens as at ten.
+
+This draws the presence your app supplies. It is not a network or a CRDT layer. Getting presence from other people and agents is up to your app. See [docs/presence.md](docs/presence.md).
 
 ## Try it on your laptop
 
@@ -104,7 +128,7 @@ pnpm install
 pnpm demo
 ```
 
-Open http://localhost:5311 and select **Controls**. The panel changes the running engine: screen count and layout, camera, level of detail, pictures, rendering and input. It also has debug overlays, live stats, presets and a benchmark. Settings are saved in the address bar and in the browser.
+Open http://localhost:5311 and select **Controls**. The panel changes the running engine: screen count and layout, camera, level of detail, pictures, rendering, input and simulated presence. It also has debug overlays, live stats, presets and a benchmark. Settings are saved in the address bar and in the browser.
 
 To open it from another device on your network, run `pnpm demo:host`.
 

@@ -45,6 +45,8 @@ A new `frames` array that differs only in the `x` or `y` of some frames moves th
 
 Hooks: `useInfiniteCanvas()` returns the engine. `useFrame()` tells a screen whether it is live, parked or staging.
 
+Presence: the `presence` prop draws who is working on the canvas, people and agents alike. `announcePresence` reads changes through a polite live region. `usePresence`, `usePresenceList` and the headless `PresenceList` give your app the list as data and follow functions. It draws the presence your app supplies and sends nothing. See [docs/presence.md](https://github.com/matthewlarn/open-infinite-canvas/blob/main/docs/presence.md).
+
 ## Links
 
 - Full guide: https://github.com/matthewlarn/open-infinite-canvas#readme
