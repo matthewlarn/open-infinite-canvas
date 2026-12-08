@@ -1,6 +1,6 @@
 import * as React from "react";
-import { createContext, memo, startTransition, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { connectCanvas, createCanvas, holdUntilLoaded, type CanvasConnection, type CanvasEngine, type EngineOptions, type FrameMovePhase, type FrameSpec, type MountedFrame, type Structure } from "open-infinite-canvas";
+import { createContext, memo, startTransition, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { announcePresence, connectCanvas, createCanvas, holdUntilLoaded, type AnnouncePresenceOptions, type CanvasConnection, type CanvasEngine, type EngineOptions, type FrameMovePhase, type FrameSpec, type MountedFrame, type Participant, type Structure } from "open-infinite-canvas";
 
 /** Props for {@link InfiniteCanvas}. */
 export type InfiniteCanvasProps = {
@@ -30,6 +30,23 @@ export type InfiniteCanvasProps = {
    * array, so saving a position and passing it back does not loop.
    */
   onFrameMove?: (id: string, pos: { x: number; y: number }, phase: FrameMovePhase) => void;
+  /**
+   * Who is working on the canvas, drawn over the screens: an outline on each frame a participant works on, a chip
+   * with their label and a badge, an optional cursor, and a chip on the edge of the view for anyone out of view.
+   * Left out, the canvas never touches presence, so a host can call `engine.setPresence` itself. An empty array
+   * clears it. See `docs/presence.md`.
+   */
+  presence?: readonly Participant[];
+  /**
+   * Announces joins, leaves, "X is working on Y" and resting through a polite live region, throttled to one
+   * announcement every two seconds by default. Off by default. Pass options to change the throttle.
+   */
+  announcePresence?: boolean | AnnouncePresenceOptions;
+  /**
+   * The host's follow control, for example the first button of a {@link PresenceList}. The `presence` key, P by
+   * default, moves focus to it while the canvas has focus. The canvas renders no control of its own.
+   */
+  presenceControl?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
   /** Added to the viewport element. */
   className?: string;
   /** Added to the viewport element. */
@@ -48,7 +65,8 @@ export type FrameContext = {
   mode: MountedFrame["mode"];
 };
 
-const EngineContext = createContext<CanvasEngine | null>(null);
+/** The engine of the nearest canvas. Exported for the presence hooks. */
+export const EngineContext = createContext<CanvasEngine | null>(null);
 const FrameCtx = createContext<FrameContext | null>(null);
 
 /** The engine of the nearest {@link InfiniteCanvas}. For overlays and screens that move the camera. */
@@ -88,7 +106,7 @@ const Activity: React.ComponentType<ActivityProps> = NativeActivity ?? (({ child
  * @example
  * <InfiniteCanvas label="Checkout redesign" frames={frames} renderFrame={(frame) => <Screen id={frame.id} />} />
  */
-export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, onSelect, onFrameMove, className, style, children }: InfiniteCanvasProps) {
+export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, onSelect, onFrameMove, presence, announcePresence: announce, presenceControl, className, style, children }: InfiniteCanvasProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const far = useRef<HTMLCanvasElement>(null);
@@ -98,8 +116,9 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
   const [engine, setEngine] = useState<CanvasEngine | null>(null);
   const [structure, setStructure] = useState<Structure | null>(null);
   const byId = useMemo(() => new Map(frames.map((f) => [f.id, f])), [frames]);
-  const callbacks = useRef({ onReady, onSelect, onFrameMove });
-  callbacks.current = { onReady, onSelect, onFrameMove };
+  const callbacks = useRef({ onReady, onSelect, onFrameMove, presenceControl });
+  callbacks.current = { onReady, onSelect, onFrameMove, presenceControl };
+  const presenceLive = useRef<HTMLDivElement>(null);
   /** True while a new `frames` array is being applied, so its moves are not reported back to the host. */
   const applying = useRef(false);
   const first = useRef({ options, label, frames });
@@ -109,7 +128,15 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
   useLayoutEffect(() => {
     const made = createCanvas(first.current.options);
     made.mount(viewport.current!, world.current!, far.current!);
-    const connected = connectCanvas(made, { viewport: viewport.current!, world: world.current!, list: list.current!, status: status.current! }, { label: first.current.label, onSelect: (id) => callbacks.current.onSelect?.(id), onFrameMove: (id, pos, phase) => (applying.current ? undefined : callbacks.current.onFrameMove?.(id, pos, phase)) });
+    const connected = connectCanvas(made, { viewport: viewport.current!, world: world.current!, list: list.current!, status: status.current! }, {
+      label: first.current.label,
+      onSelect: (id) => callbacks.current.onSelect?.(id),
+      onFrameMove: (id, pos, phase) => (applying.current ? undefined : callbacks.current.onFrameMove?.(id, pos, phase)),
+      presenceControl: () => {
+        const c = callbacks.current.presenceControl;
+        return typeof c === "function" ? c() : (c?.current ?? null);
+      },
+    });
     const unsubscribe = made.subscribe(() => startTransition(() => setStructure(made.getStructure())));
     made.setFrames(first.current.frames);
     connected.setFrames(first.current.frames);
@@ -149,6 +176,21 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
     callbacks.current.onReady?.(engine);
   }, [engine, frames]);
 
+  /* Presence the host passes as a prop. Left out, the engine's presence is the host's to manage. */
+  useLayoutEffect(() => {
+    if (engine && presence !== undefined) engine.setPresence(presence);
+  }, [engine, presence]);
+
+  const announceOn = !!announce;
+  const announceKey = typeof announce === "object" ? JSON.stringify({ t: announce.throttleMs, m: announce.maxMessages }) : "";
+  const announceOptions = useRef(announce);
+  announceOptions.current = announce;
+  useEffect(() => {
+    if (!engine || !announceOn || !presenceLive.current) return;
+    const opts = announceOptions.current;
+    return announcePresence(engine, presenceLive.current, typeof opts === "object" ? opts : {});
+  }, [engine, announceOn, announceKey]);
+
   return (
     <div ref={viewport} className={className ? `ic-viewport ${className}` : "ic-viewport"} style={style} tabIndex={0} role="group" aria-roledescription="canvas" aria-label={label}>
       <canvas ref={far} className="ic-far" aria-hidden="true" />
@@ -164,6 +206,7 @@ export function InfiniteCanvas({ frames, renderFrame, options, label, onReady, o
           : null}
       </div>
       <div ref={status} className="ic-sr" role="status" aria-live="polite" />
+      {announceOn ? <div ref={presenceLive} className="ic-sr" role="status" aria-live="polite" data-ic-presence-live="" /> : null}
       {engine ? <EngineContext.Provider value={engine}>{children}</EngineContext.Provider> : null}
     </div>
   );
