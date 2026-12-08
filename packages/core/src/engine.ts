@@ -6,6 +6,7 @@ import { autoProvider } from "./pictures/auto.js";
 import { loadScreenshot } from "./pictures/screenshot.js";
 import { PLAIN_MEMORY, type CaptureTimings, type Picture, type PictureProvider } from "./pictures/types.js";
 import { neighbourIndex, type Direction } from "./layout.js";
+import { PresenceLayer, diffPresence, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, type FollowReason, type Participant, type PresenceChange } from "./presence.js";
 import { GridIndex } from "./spatial.js";
 import { DEFAULT_INPUT, DEFAULT_KEYS, DEFAULT_LOD, type Camera, type FrameSpec, type InputConfig, type InputPatch, type KeyAction, type KeyMap, type LodConfig, type Rect, type Tier, type Tool } from "./types.js";
 
@@ -32,6 +33,11 @@ const REVEAL_CONCURRENCY = 2;
 const REVEAL_STAGING = 60;
 /** How long the reveal's own fade lasts, in milliseconds. The attribute that drives it stays that long. */
 const REVEAL_FADE_MS = 200;
+
+/** How long following takes to glide to a participant's frames, in milliseconds. */
+const FOLLOW_MS = 420;
+/** Screen pixels kept round a followed participant's frames. */
+const FOLLOW_PADDING = 64;
 
 /** Fields of {@link LodConfig} that count something. They are rounded to whole numbers. */
 const LOD_COUNTS = ["maxLive", "maxParked", "maxThumbs", "maxPreviews", "mountsStill", "mountsMoving", "evictionsPerFrame", "stagingMax", "stagingPerFrame", "stagingGroup", "captureConcurrency", "fileLoadsMax"] as const;
@@ -204,6 +210,12 @@ export type EngineStats = {
   capturesInFlight: number;
   /** Frames waiting for a picture: staging frames, and frames the background pass has still to reach. */
   pictureQueue: number;
+  /** Participants in the presence list. */
+  presence: number;
+  /** Times the presence layer was drawn since the counters were last reset. Zero while there is no presence. */
+  presenceDraws: number;
+  /** The participant the camera follows, or null. */
+  following: string | null;
 };
 
 /**
@@ -299,6 +311,20 @@ export class CanvasEngine {
   private upgradeCursor = 0;
   private resizeObserver: ResizeObserver | null = null;
   private destroyed = false;
+
+  /** The presence list, as the host last set it, checked and copied. Empty by default. */
+  private presence: Participant[] = [];
+  /** Made the first time the list is not empty, and dropped when it is empty again. */
+  private presenceLayer: PresenceLayer | null = null;
+  private presenceDirty = false;
+  /** The camera the presence layer was last drawn for. */
+  private presenceCam: Camera | null = null;
+  private presenceDraws = 0;
+  private presenceListeners = new Set<(list: Participant[], change: PresenceChange) => void>();
+  /** The participant the camera follows, or null. */
+  private followId: string | null = null;
+  private followRaf = 0;
+  private followListeners = new Set<(id: string | null, reason: FollowReason) => void>();
 
   private captureMs: number[] = [];
   private captureParts = { serialize: 0, decode: 0, draw: 0, svg: 0 };
@@ -506,6 +532,7 @@ export class CanvasEngine {
     });
     this.resizeObserver.observe(viewport);
     if (this.opts.willChange === "always") world.style.willChange = "transform";
+    if (this.presence.length) this.ensurePresenceLayer();
     this.invalidate();
   }
 
@@ -527,6 +554,10 @@ export class CanvasEngine {
     this.cameraListeners.clear();
     this.moveListeners.clear();
     this.toolListeners.clear();
+    this.presenceListeners.clear();
+    this.followListeners.clear();
+    cancelAnimationFrame(this.followRaf);
+    this.dropPresenceLayer();
     for (const f of this.frames) {
       f.tiny?.bitmap.close();
       f.thumb?.bitmap.close();
@@ -543,12 +574,20 @@ export class CanvasEngine {
     this.dpr = this.opts.maxPixelRatio > 0 ? Math.min(dpr, this.opts.maxPixelRatio) : dpr;
     this.far.resize(this.vw, this.vh, this.dpr, this.cfg.marginPx);
     this.farDirty = true;
+    if (this.presenceLayer) {
+      this.presenceLayer.resize(this.vw, this.vh, this.dpr);
+      this.presenceDirty = true;
+    }
   }
 
   /** Changes the colours the far canvas draws with, for example after a theme change. */
   setColors(colors: Partial<FarColors>) {
     this.colors = { ...this.colors, ...colors };
     if (this.far) this.far.colors = { ...this.far.colors, ...colors };
+    if (this.presenceLayer) {
+      this.presenceLayer.forgetColors();
+      this.presenceDirty = true;
+    }
     this.repaint();
   }
 
@@ -605,6 +644,7 @@ export class CanvasEngine {
     this.warmDone = null;
     this.warmStart = performance.now();
     this.upgrades = null;
+    this.presenceDirty = true;
     this.beginReveal();
     this.publish();
     this.repaint();
@@ -772,6 +812,7 @@ export class CanvasEngine {
 
   /** Moves the camera at once, with no animation. */
   setCamera(cam: Camera) {
+    if (this.followId) this.stopFollow("camera");
     this.stopTween();
     this.moveTo(cam);
   }
@@ -794,12 +835,14 @@ export class CanvasEngine {
 
   /** Pans by a distance in screen pixels. */
   panBy(dx: number, dy: number) {
+    if (this.followId) this.stopFollow("camera");
     this.stopTween();
     this.moveTo({ x: this.cam.x + dx, y: this.cam.y + dy, z: this.cam.z });
   }
 
   /** Zooms to `z`, keeping the world point under the screen point (`sx`, `sy`) where it is. */
   zoomAtPoint(z: number, sx: number, sy: number) {
+    if (this.followId) this.stopFollow("camera");
     this.stopTween();
     this.moveTo(zoomAt(this.cam, z, sx, sy, this.opts.minZoom, this.opts.maxZoom));
   }
@@ -810,6 +853,7 @@ export class CanvasEngine {
    * that comes to rest a moment after the last step. Zooms at once for anyone who asked for reduced motion.
    */
   zoomGlide(z: number, sx: number, sy: number) {
+    if (this.followId) this.stopFollow("camera");
     if (this.reduced) {
       this.zoomAtPoint(z, sx, sy);
       return;
@@ -887,6 +931,7 @@ export class CanvasEngine {
 
   /** Glides to a camera over about a quarter of a second. Jumps if `animate` is false or reduced motion is on. */
   animateTo(target: Camera, animate = true) {
+    if (this.followId) this.stopFollow("camera");
     this.stopTween();
     if (!animate || this.reduced) {
       this.moveTo(target);
@@ -1005,6 +1050,8 @@ export class CanvasEngine {
     } else {
       this.far.canvas.style.transform = `translate(${fx + o * (1 - k)}px, ${fy + o * (1 - k)}px) scale(${k})`;
     }
+
+    if (this.presenceLayer) this.drawPresence();
 
     if (loading && this.firstViewComplete()) this.finishLoading(t0);
 
@@ -1553,6 +1600,7 @@ export class CanvasEngine {
       f.y = pos.y;
       this.index.insert(f.index);
       this.place(f);
+      this.presenceDirty = true;
       this.repaint();
     }
     if (changed || phase !== "move") for (const cb of this.moveListeners) cb(id, { x: f.x, y: f.y }, phase);
@@ -1632,6 +1680,183 @@ export class CanvasEngine {
   private toolChanged() {
     if (this.viewport) this.viewport.dataset.icTool = this.input.tool;
     for (const cb of this.toolListeners) cb(this.input.tool);
+  }
+
+  /* --------------------------------------------------------------- presence */
+
+  /**
+   * Shows who is working on the canvas: an outline round each frame a participant works on, a chip with their label
+   * and a badge (a circle for a human, a diamond for an agent), an optional cursor, and a chip pinned to the edge of
+   * the view for anyone whose work is out of view. Resting participants are drawn quieter and say so.
+   *
+   * It is drawn on one canvas over the viewport, in screen pixels, from the participants and the frames they name.
+   * Its cost grows with the participants, not with the screens. An empty list removes the layer, so a canvas with no
+   * presence draws nothing and keeps nothing. Pass the whole list each time. It is copied, never kept.
+   *
+   * This draws the presence the host supplies. It does not send or receive anything.
+   *
+   * @example
+   * engine.setPresence([{ id: "u1", label: "Rosa", kind: "human", color: "--presence-1", frameIds: ["cart"] }]);
+   */
+  setPresence(participants: readonly Participant[] | null) {
+    const next = normalisePresence(participants);
+    const change = diffPresence(this.presence, next);
+    if (!next.length && !this.presence.length) return;
+    this.presence = next;
+    if (next.length) this.ensurePresenceLayer();
+    else this.dropPresenceLayer();
+    this.presenceDirty = true;
+    this.invalidate();
+    if (this.followId) {
+      if (!next.some((p) => p.id === this.followId)) this.stopFollow("left");
+      else this.keepFollowing(false);
+    }
+    if (this.presenceListeners.size) {
+      const list = this.getPresence();
+      for (const cb of this.presenceListeners) cb(list, change);
+    }
+  }
+
+  /** The presence list in force, as copies. Empty when there is none. */
+  getPresence(): Participant[] {
+    return this.presence.map((p) => ({ ...p, frameIds: p.frameIds ? [...p.frameIds] : undefined, cursor: p.cursor ? { ...p.cursor } : undefined }));
+  }
+
+  /**
+   * Calls back after every `setPresence` that changed something, with the new list and what changed: who joined, who
+   * left, whose frames and whose status changed. Returns a function that stops the calls.
+   */
+  onPresenceChange(cb: (list: Participant[], change: PresenceChange) => void) {
+    this.presenceListeners.add(cb);
+    return () => this.presenceListeners.delete(cb);
+  }
+
+  /**
+   * Follows a participant with the camera, or stops with null. The camera glides to fit their frames, or to their
+   * cursor if they have no frames. After that it moves only when their work leaves the view, by a pan if it still
+   * fits at the zoom in force and by zooming out if it does not. It never zooms past 100% to follow.
+   *
+   * Following stops the moment somebody pans or zooms by hand, when the host moves the camera with code, and when the
+   * participant leaves. {@link CanvasEngine.onFollowChange} hears why. With reduced motion the camera jumps.
+   *
+   * @returns False if there is no participant with that id.
+   */
+  follow(id: string | null): boolean {
+    if (id === null) {
+      if (this.followId) this.stopFollow("unfollow");
+      return true;
+    }
+    if (!this.presence.some((p) => p.id === id)) return false;
+    if (this.followId !== id) {
+      cancelAnimationFrame(this.followRaf);
+      this.followRaf = 0;
+      this.followId = id;
+      for (const cb of this.followListeners) cb(id, "follow");
+    }
+    this.keepFollowing(true);
+    return true;
+  }
+
+  /** The id of the participant the camera follows, or null. */
+  getFollowing(): string | null {
+    return this.followId;
+  }
+
+  /**
+   * Calls back when following starts or stops, with the participant's id (null once it stopped) and the reason:
+   * `follow`, `unfollow`, `user` (a pan or zoom by hand), `camera` (the host moved the camera) or `left`. Returns a
+   * function that stops the calls.
+   */
+  onFollowChange(cb: (id: string | null, reason: FollowReason) => void) {
+    this.followListeners.add(cb);
+    return () => this.followListeners.delete(cb);
+  }
+
+  /**
+   * Tells the engine that a person is about to move the camera by hand. The input handlers call it on every pan, zoom
+   * and camera key, so following stops with the reason `user`. A host with its own camera gestures calls it too.
+   */
+  userCamera() {
+    if (this.followId) this.stopFollow("user");
+  }
+
+  private stopFollow(reason: FollowReason) {
+    cancelAnimationFrame(this.followRaf);
+    this.followRaf = 0;
+    if (!this.followId) return;
+    this.followId = null;
+    for (const cb of this.followListeners) cb(null, reason);
+  }
+
+  /** Moves the camera toward the followed participant. `start` fits their frames, otherwise only lost ones are brought back. */
+  private keepFollowing(start: boolean) {
+    const p = this.presence.find((x) => x.id === this.followId);
+    if (!p) return;
+    const rects: Rect[] = [];
+    for (const id of p.frameIds ?? []) {
+      const f = this.byId.get(id);
+      if (f) rects.push(f);
+    }
+    const view = { w: this.vw, h: this.vh };
+    const { minZoom, maxZoom } = this.opts;
+    let target: Camera | null = null;
+    if (rects.length) {
+      target = start ? framesToCamera(p.frameIds!, view, FOLLOW_PADDING, { frames: (id) => this.byId.get(id), minZoom, maxZoom: Math.min(1, maxZoom) }) : followCamera(rects, this.cam, view, FOLLOW_PADDING, minZoom, Math.min(1, maxZoom));
+    } else if (p.cursor) {
+      target = pointCamera(p.cursor, this.cam, view, start ? Math.min(this.vw, this.vh) / 4 : 32);
+    }
+    if (target) this.followGlide(target);
+  }
+
+  /** Glides to a camera for following. Jumps with reduced motion. Not a camera change by the host, so it does not stop following. */
+  private followGlide(target: Camera) {
+    cancelAnimationFrame(this.followRaf);
+    this.followRaf = 0;
+    this.stopTween();
+    if (this.reduced) {
+      this.moveTo(target);
+      return;
+    }
+    const from = { ...this.cam };
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / FOLLOW_MS);
+      const e = 1 - Math.pow(1 - t, 3);
+      this.moveTo(lerpCamera(from, target, e, this.vw, this.vh));
+      this.followRaf = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    this.followRaf = requestAnimationFrame(step);
+  }
+
+  private ensurePresenceLayer() {
+    if (this.presenceLayer || !this.viewport || !this.world) return;
+    const doc = this.viewport.ownerDocument;
+    if (!doc?.createElement) return;
+    const layer = new PresenceLayer(doc);
+    /* Above the live screens and below anything the host floats over the canvas. */
+    this.world.after(layer.canvas);
+    layer.resize(this.vw, this.vh, this.dpr);
+    this.presenceLayer = layer;
+    this.presenceCam = null;
+  }
+
+  private dropPresenceLayer() {
+    this.presenceLayer?.canvas.remove();
+    this.presenceLayer = null;
+    this.presenceCam = null;
+  }
+
+  /** Draws the presence layer if the camera or the presence changed since it was last drawn. */
+  private drawPresence() {
+    const layer = this.presenceLayer!;
+    const { cam } = this;
+    const last = this.presenceCam;
+    if (!this.presenceDirty && last && last.x === cam.x && last.y === cam.y && last.z === cam.z) return;
+    this.presenceDirty = false;
+    this.presenceCam = { ...cam };
+    const colors = this.far?.colors;
+    layer.draw(layoutPresence(this.presence, (id) => this.byId.get(id), cam, { w: this.vw, h: this.vh }), { surface: colors?.surface ?? "#ffffff", label: colors?.label ?? "#1f1f1c" });
+    this.presenceDraws++;
   }
 
   /* -------------------------------------------------------------- queries */
@@ -1751,6 +1976,9 @@ export class CanvasEngine {
       farDraws: this.farDraws,
       capturesInFlight: this.capturesInFlight,
       pictureQueue: this.staging.size + owed,
+      presence: this.presence.length,
+      presenceDraws: this.presenceDraws,
+      following: this.followId,
     };
   }
 
@@ -1759,6 +1987,7 @@ export class CanvasEngine {
     this.tickMs = { sum: 0, n: 0, max: 0 };
     this.frameCount = 0;
     this.farDraws = 0;
+    this.presenceDraws = 0;
   }
 }
 
@@ -1801,7 +2030,7 @@ function mergeKeys(base: KeyMap, patch: Partial<KeyMap> | undefined): KeyMap {
 }
 
 function cloneKeys(keys: KeyMap): KeyMap {
-  return { fit: [...keys.fit], zoomToSelection: [...keys.zoomToSelection], zoom100: [...keys.zoom100], zoomIn: [...keys.zoomIn], zoomOut: [...keys.zoomOut] };
+  return { fit: [...keys.fit], zoomToSelection: [...keys.zoomToSelection], zoom100: [...keys.zoom100], zoomIn: [...keys.zoomIn], zoomOut: [...keys.zoomOut], presence: [...keys.presence] };
 }
 
 /** The finite numbers of a partial config. A missing or broken field leaves the setting as it is. */

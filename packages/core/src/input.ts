@@ -9,6 +9,11 @@ export type InputOptions = {
   onSelect?: (id: string | null) => void;
   /** A double click on a frame. */
   onOpen?: (id: string) => void;
+  /**
+   * The `presence` key was pressed with the canvas focused. Return true if focus moved to the host's follow control,
+   * and the key is then taken. Return false, or leave it out, and the key is left alone.
+   */
+  onPresenceKey?: () => boolean;
 };
 
 const ARROW_STEP: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -84,6 +89,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     /* Shift and a scroll always pans sideways, so a mouse still has a way to pan when the wheel zooms. */
     const zooming = pinch || (engine.input.wheel === "zoom" && !e.shiftKey);
     e.preventDefault();
+    engine.userCamera();
     const r = rect();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
     let dx = e.deltaX * unit;
@@ -103,6 +109,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
   type GestureEvent = Event & { scale: number; clientX: number; clientY: number };
   const onGestureStart = (e: Event) => {
     e.preventDefault();
+    engine.userCamera();
     gestureZ = engine.getCamera().z;
   };
   const onGestureChange = (e: Event) => {
@@ -192,6 +199,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
       const [a, b] = [...pointers.values()];
       const r = rect();
       const d = Math.hypot(a.x - b.x, a.y - b.y);
+      engine.userCamera();
       engine.zoomAtPoint((pinch.z * d) / pinch.d, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
       return;
     }
@@ -215,6 +223,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     p.y = e.clientY;
     drag.samples.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
     if (drag.samples.length > 6) drag.samples.shift();
+    engine.userCamera();
     engine.panBy(dx, dy);
   };
 
@@ -270,7 +279,10 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     if (options.isInteractive(e.target as Element)) return;
     const r = rect();
     const hit = engine.frameAt(e.clientX - r.left, e.clientY - r.top);
-    if (hit) options.onOpen?.(hit.id);
+    if (hit) {
+      engine.userCamera();
+      options.onOpen?.(hit.id);
+    }
   };
 
   const typing = (t: EventTarget | null) => {
@@ -294,7 +306,12 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     const cam = engine.getCamera();
     const { w, h } = engine.getViewport();
     const action = keyAction(engine.input.keys, e);
+    if (action === "presence") {
+      if (options.onPresenceKey?.()) e.preventDefault();
+      return;
+    }
     if (action) {
+      engine.userCamera();
       switch (action) {
         case "zoomIn": engine.zoomAtPoint(cam.z * 1.25, w / 2, h / 2); break;
         case "zoomOut": engine.zoomAtPoint(cam.z / 1.25, w / 2, h / 2); break;
@@ -311,6 +328,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const step = engine.input.keyStep * (e.shiftKey ? 4 : 1);
+    if (e.key in ARROW_STEP) engine.userCamera();
     switch (e.key) {
       case "ArrowLeft": engine.panBy(step, 0); break;
       case "ArrowRight": engine.panBy(-step, 0); break;
@@ -343,6 +361,7 @@ export function attachInput(engine: CanvasEngine, viewport: HTMLElement, options
     if (!dx && !dy) return;
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;
+    engine.userCamera();
     engine.panBy(-dx, -dy);
   };
   viewport.addEventListener("scroll", onScroll);

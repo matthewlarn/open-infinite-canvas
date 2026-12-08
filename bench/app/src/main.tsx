@@ -26,6 +26,7 @@ import { NaiveCanvas, type NaiveFlags } from "./NaiveCanvas";
  *   ?isolate=3     run the first few screens in iframe mode
  *   ?shot=3        give the first few screens a build-time picture
  *   ?maxLive= ?maxParked= ?settleMs= and the other level of detail settings
+ *   ?presence=5    put five participants on the canvas, to measure what drawing presence costs
  */
 const q = new URLSearchParams(window.location.search);
 const variant = q.get("v") ?? "engine";

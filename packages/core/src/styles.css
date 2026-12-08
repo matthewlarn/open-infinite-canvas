@@ -77,6 +77,13 @@
 .ic-viewport[data-ic-still][data-ic-reveal="ready"] > .ic-world { animation: none; }
 .ic-viewport[data-ic-still][data-ic-reveal="ready"]::after { display: none; }
 
+/*
+ * Presence, when the host sets any. One canvas over the screens, drawn in screen pixels, that never takes the
+ * pointer. The engine adds it with the first participant and removes it with the last.
+ */
+.ic-presence { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
+.ic-viewport[data-ic-reveal="loading"] > .ic-presence { visibility: hidden; }
+
 /* The live layer. One transform moves every live screen. It has no size of its own. */
 .ic-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 

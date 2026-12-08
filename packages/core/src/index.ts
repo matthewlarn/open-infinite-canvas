@@ -23,8 +23,10 @@ export type { Direction, LayoutRowsOptions } from "./layout.js";
 
 export { attachInput, moveFrameByKey } from "./input.js";
 export type { InputOptions } from "./input.js";
-export { FOCUSABLE, connectCanvas, mountCanvas } from "./binding.js";
-export type { CanvasConnection, CanvasParts, ConnectOptions, MountOptions, MountedCanvas } from "./binding.js";
+export { FOCUSABLE, announcePresence, connectCanvas, mountCanvas } from "./binding.js";
+export type { AnnouncePresenceOptions, CanvasConnection, CanvasParts, ConnectOptions, MountOptions, MountedCanvas } from "./binding.js";
+export { EDGE_INSET, PresenceLayer, chipText, diffPresence, edgePoint, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, presenceMessages, presenceNotes, rectsInView } from "./presence.js";
+export type { FollowReason, FrameLookup, FramesToCameraOptions, Participant, PresenceChange, PresenceChip, PresenceColors, PresenceCursor, PresenceEdge, PresenceFrame, PresenceLayout, PresenceMessageOptions, PresenceNote, PresenceOutline } from "./presence.js";
 export type { FarColors } from "./far-renderer.js";
 
 export { autoProvider } from "./pictures/auto.js";

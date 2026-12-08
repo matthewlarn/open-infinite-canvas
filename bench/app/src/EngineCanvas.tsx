@@ -32,6 +32,21 @@ export function EngineCanvas({ frames, options, theme }: { frames: DemoFrame[]; 
         resetStats: () => engine.resetTickStats(),
       });
       (window as unknown as { __engine: CanvasEngine }).__engine = engine;
+      /* `?presence=N` puts N participants on the canvas, each on three frames spread over the world, so the cost of
+         drawing presence can be measured. Left out, there is no presence at all. */
+      const n = Number(new URLSearchParams(window.location.search).get("presence") ?? 0);
+      if (n > 0) {
+        const colours = ["#1f6feb", "#b35900", "#1a7f37", "#8250df", "#cf222e"];
+        engine.setPresence(
+          Array.from({ length: n }, (_, k) => ({
+            id: `p${k}`,
+            label: k % 2 ? `Agent ${k}` : `Person ${k}`,
+            kind: k % 2 ? ("agent" as const) : ("human" as const),
+            color: colours[k % colours.length],
+            frameIds: [0, 1, 2].map((j) => frames[(k * 37 + j * 211) % frames.length].id),
+          })),
+        );
+      }
     },
     [frames, options.warmup],
   );

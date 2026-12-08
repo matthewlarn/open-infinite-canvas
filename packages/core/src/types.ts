@@ -110,15 +110,18 @@ export const DEFAULT_LOD: LodConfig = {
   fileLoadsMax: 6,
 };
 
-/** What a key can do. See {@link InputConfig.keys}. */
-export type KeyAction = "fit" | "zoomToSelection" | "zoom100" | "zoomIn" | "zoomOut";
+/**
+ * What a key can do. See {@link InputConfig.keys}. `presence` moves focus to the host's follow control, when the host
+ * gave one (`presenceControl` in `connectCanvas`). With none, the key is left alone.
+ */
+export type KeyAction = "fit" | "zoomToSelection" | "zoom100" | "zoomIn" | "zoomOut" | "presence";
 
 /** The keys that run each {@link KeyAction}. Each action takes a list, so one action can have several keys. */
 export type KeyMap = Record<KeyAction, string[]>;
 
 /**
  * The default keys: 1 fits everything, 2 fits the selected screen, 0 goes to 100%, plus and equals zoom in, minus
- * zooms out. A list of keys is the whole key set for its action, so spread these to add to them.
+ * zooms out, and P moves focus to the host's follow control, if there is one. A list of keys is the whole key set for its action, so spread these to add to them.
  *
  * @example
  * createCanvas({ input: { keys: { fit: [...DEFAULT_KEYS.fit, "Shift+1"] } } });
@@ -129,6 +132,7 @@ export const DEFAULT_KEYS: KeyMap = {
   zoom100: ["0"],
   zoomIn: ["+", "="],
   zoomOut: ["-"],
+  presence: ["p"],
 };
 
 /**

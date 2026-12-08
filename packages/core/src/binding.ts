@@ -2,6 +2,7 @@ import { holdUntilLoaded } from "./iframe.js";
 import { CanvasEngine, type EngineOptions, type FrameMovePhase, type MountedFrame } from "./engine.js";
 import { attachInput, moveFrameByKey } from "./input.js";
 import { readingOrder, type Direction } from "./layout.js";
+import { presenceNotes, type PresenceNote } from "./presence.js";
 import type { FrameSpec } from "./types.js";
 
 /** What counts as a control that can take focus inside a screen. */
@@ -34,6 +35,11 @@ export type ConnectOptions = {
    * `cancel` when Escape put the frame back. Save positions on `end`.
    */
   onFrameMove?: (id: string, pos: { x: number; y: number }, phase: FrameMovePhase) => void;
+  /**
+   * The host's follow control, for example the first button of its list of people at work. The `presence` key (P by
+   * default) moves focus to it while the canvas has focus. The canvas renders no control of its own.
+   */
+  presenceControl?: () => HTMLElement | null;
 };
 
 /** What {@link connectCanvas} returns. */
@@ -117,6 +123,12 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
     isInteractive: (t) => !!t.closest('.ic-frame[data-mode="live"], [data-ic-chrome]'),
     onSelect: select,
     onOpen: (id) => engine.fitFrame(id),
+    onPresenceKey: () => {
+      const control = options.presenceControl?.();
+      if (!control || !control.isConnected) return false;
+      control.focus();
+      return doc.activeElement === control;
+    },
   });
 
   const idOf = (target: EventTarget | null) => (target as Element | null)?.closest?.<HTMLElement>("[data-frame]")?.dataset.frame ?? null;
@@ -130,6 +142,7 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
   const onFocusIn = (e: FocusEvent) => {
     const id = idOf(e.target);
     if (!id || restoring) return;
+    engine.userCamera();
     select(id);
     engine.reveal(id);
     status.textContent = `${names.get(id) ?? "Screen"}. Screen ${order.indexOf(id) + 1} of ${order.length}.`;
@@ -149,6 +162,7 @@ export function connectCanvas(engine: CanvasEngine, parts: CanvasParts, options:
       focusItem(order[order.length - 1]);
     } else if (e.key === "Enter" || e.key === " ") {
       /* Open the screen: zoom to it, wait for it to come alive, then move focus inside. */
+      engine.userCamera();
       engine.fitFrame(id);
       status.textContent = `Opening ${names.get(id) ?? "screen"}. Press Escape to return to the list of screens.`;
       let tries = 0;
@@ -253,6 +267,8 @@ export type MountOptions = EngineOptions & {
   onSelect?: (id: string | null) => void;
   /** Called as a frame moves. See {@link ConnectOptions.onFrameMove}. */
   onFrameMove?: ConnectOptions["onFrameMove"];
+  /** The host's follow control, which the `presence` key focuses. See {@link ConnectOptions.presenceControl}. */
+  presenceControl?: ConnectOptions["presenceControl"];
 };
 
 /** What {@link mountCanvas} returns. */
@@ -312,7 +328,7 @@ export function mountCanvas(container: HTMLElement, options: MountOptions): Moun
 
   const engine = new CanvasEngine(options);
   engine.mount(viewport, world, far);
-  const connection = connectCanvas(engine, { viewport, world, list, status }, { label: options.label, onSelect: options.onSelect, onFrameMove: options.onFrameMove });
+  const connection = connectCanvas(engine, { viewport, world, list, status }, { label: options.label, onSelect: options.onSelect, onFrameMove: options.onFrameMove, presenceControl: options.presenceControl });
 
   let byId = new Map<string, FrameSpec>();
   const hosts = new Map<string, { el: HTMLElement; mode: MountedFrame["mode"]; cleanup: void | (() => void) }>();
@@ -391,5 +407,69 @@ export function mountCanvas(container: HTMLElement, options: MountOptions): Moun
       engine.destroy();
       viewport.remove();
     },
+  };
+}
+
+/** Options for {@link announcePresence}. */
+export type AnnouncePresenceOptions = {
+  /**
+   * The least time between two announcements, in milliseconds. Changes that arrive in between are gathered and read
+   * together, at most `maxMessages` of them. Defaults to 2000.
+   */
+  throttleMs?: number;
+  /** The most sentences read in one announcement. The rest are counted, not read. Defaults to 3. */
+  maxMessages?: number;
+  /** The name of a frame, for "X is working on Y". Defaults to the frame's own name. */
+  frameName?: (id: string) => string | undefined;
+};
+
+/**
+ * Announces presence through a polite live region: who joined, who left, "X is working on Y" and who is resting.
+ * Cursor moves are never announced. Announcements are throttled, so an agent that changes screen every second does
+ * not flood a screen reader. Returns a function that stops it and empties the region.
+ *
+ * The region should be an element with `role="status"` and `aria-live="polite"` that is already in the page. The
+ * React binding makes one when `announcePresence` is set.
+ */
+export function announcePresence(engine: CanvasEngine, region: HTMLElement, options: AnnouncePresenceOptions = {}): () => void {
+  const throttle = Math.max(0, options.throttleMs ?? 2000);
+  const most = Math.max(1, options.maxMessages ?? 3);
+  const frameName = options.frameName ?? ((id: string) => engine.get(id)?.name);
+  let queue: PresenceNote[] = [];
+  let timer = 0;
+  let lastAt = -Infinity;
+
+  const flush = () => {
+    timer = 0;
+    if (!queue.length) return;
+    /* Who came, who went and who rests are read before who works on what, which changes most often. */
+    const order = { join: 0, leave: 1, status: 2, work: 3 };
+    const sorted = queue.map((n, i) => ({ n, i })).sort((a, b) => order[a.n.topic] - order[b.n.topic] || a.i - b.i).map((x) => x.n);
+    const read = sorted.slice(0, most);
+    const rest = sorted.length - read.length;
+    queue = [];
+    lastAt = performance.now();
+    const text = read.map((n) => n.text).join(" ");
+    region.textContent = rest > 0 ? `${text} And ${rest} more ${rest === 1 ? "change" : "changes"}.` : text;
+  };
+
+  const off = engine.onPresenceChange((_list, change) => {
+    const notes = presenceNotes(change, { frameName });
+    if (!notes.length) return;
+    /* A newer note about the same person and the same thing replaces the older one still waiting. */
+    for (const n of notes) {
+      queue = queue.filter((q) => q.id !== n.id || q.topic !== n.topic);
+      queue.push(n);
+    }
+    if (timer) return;
+    const wait = Math.max(0, lastAt + throttle - performance.now());
+    timer = window.setTimeout(flush, wait);
+  });
+
+  return () => {
+    off();
+    clearTimeout(timer);
+    queue = [];
+    region.textContent = "";
   };
 }
