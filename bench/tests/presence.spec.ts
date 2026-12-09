@@ -16,6 +16,9 @@ type Engine = {
   screenToWorld(x: number, y: number): { x: number; y: number };
   setPresence(list: P[]): void;
   getPresence(): P[];
+  getCursorPositions(): Record<string, { x: number; y: number }>;
+  isCursorGliding(): boolean;
+  getOptions(): Record<string, unknown>;
   follow(id: string | null): boolean;
   getFollowing(): string | null;
   onFollowChange(cb: (id: string | null, reason: string) => void): () => void;
@@ -28,7 +31,10 @@ const demo = `http://127.0.0.1:${PORTS.demo}/`;
 const run = <T, A = undefined>(page: Page, fn: (e: Engine, arg: A) => T, arg?: A) => page.evaluate(`(${fn.toString()})(window.__demo.engine(), ${JSON.stringify(arg ?? null)})`) as Promise<T>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function open(page: Page, query = "?n=100") {
+/** The demo with its simulated presence off, so a test starts from a canvas with no presence at all. */
+const OFF = `#settings=${encodeURIComponent(JSON.stringify({ presence: { count: 0 } }))}`;
+
+async function open(page: Page, query = `?n=100${OFF}`) {
   await page.goto(`${demo}${query}`);
   await page.waitForFunction(() => !!(window as unknown as { __demo?: { engine(): Engine | null } }).__demo?.engine());
   await page.waitForFunction(() => (window as unknown as { __demo: { engine(): Engine } }).__demo.engine().stats().revealed);
@@ -242,14 +248,14 @@ test("follow stops on a scroll and on a key, and with reduced motion it jumps", 
 });
 
 test("the demo's Presence group simulates people and agents, follows from the panel, and announces politely", async ({ page }) => {
-  await open(page, "?n=100&panel=open");
+  await open(page, `?n=100&panel=open${OFF}`);
   const panel = page.getByRole("complementary", { name: "Canvas controls" });
   const group = page.locator("details.section", { has: page.locator(".section-title", { hasText: /^Presence$/ }) });
   await group.locator("summary").click();
   await expect(page.locator(".ic-presence")).toHaveCount(0);
 
   await panel.getByLabel("People and agents").fill("3");
-  await expect.poll(() => run(page, (e) => e.getPresence().map((p) => `${p.label}:${p.kind}`))).toEqual(["Rosa Delgado:human", "Scout:agent", "Kenji Mori:human"]);
+  await expect.poll(() => run(page, (e) => e.getPresence().map((p) => `${p.label}:${p.kind}`))).toEqual(["Rosa Delgado:human", "Scout:agent", "Ledger:agent"]);
   await expect(page.locator(".ic-presence")).toHaveCount(1);
 
   /* The live region is polite, and says who joined, with the kind in words. */
@@ -261,7 +267,7 @@ test("the demo's Presence group simulates people and agents, follows from the pa
 
   /* Follow from the selector. The camera keeps Scout's screens in view. */
   const select = panel.getByLabel("Follow");
-  await expect(select.locator("option")).toHaveText(["Nobody", "Rosa Delgado", "Scout, agent", "Kenji Mori"]);
+  await expect(select.locator("option")).toHaveText(["Nobody", "Rosa Delgado", "Scout, agent", "Ledger, agent"]);
   await select.selectOption({ label: "Scout, agent" });
   await expect.poll(() => run(page, (e) => e.getFollowing())).toBe("agent-scout");
   await expect(panel.getByTestId("follow-note")).toHaveText("Following Scout.");
@@ -278,10 +284,12 @@ test("the demo's Presence group simulates people and agents, follows from the pa
   await expect(select).toHaveValue("");
   await expect(panel.getByTestId("follow-note")).toHaveText("Stopped following because you moved the camera.");
 
-  /* Resting is drawn quieter and said in words. */
-  await panel.getByLabel("Every second one is resting").check();
-  await expect.poll(() => run(page, (e) => e.getPresence().map((p) => p.status))).toEqual(["active", "resting", "active"]);
-  await expect(live).toContainText("Scout is resting.", { timeout: 5000 });
+  /* One of them is always resting, and the resting style is a panel control. */
+  expect(await run(page, (e) => e.getPresence().filter((p) => p.status === "resting").length)).toBe(1);
+  await panel.getByLabel("Resting style").selectOption("faded");
+  await expect.poll(() => run(page, (e) => e.getOptions().restingStyle)).toBe("faded");
+  await panel.getByLabel("Resting style").selectOption("dashed");
+  await expect.poll(() => run(page, (e) => e.getOptions().restingStyle)).toBe("dashed");
 
   /* The debug view shows the list as data. */
   await panel.getByLabel("Show presence as data").check();
@@ -292,4 +300,117 @@ test("the demo's Presence group simulates people and agents, follows from the pa
   await expect(page.locator(".ic-presence")).toHaveCount(0);
   expect(await run(page, (e) => e.stats().presence)).toBe(0);
   await expect(live).toContainText("left.", { timeout: 5000 });
+});
+
+/** For each row of a one pixel column of the presence canvas, the highest alpha in a 3 pixel band round it. */
+function columnAlpha(page: Page, x: number, y0: number, y1: number) {
+  return page.locator(".ic-presence").evaluate(
+    (c: HTMLCanvasElement, [cx, a, b]) => {
+      const dpr = c.width / c.clientWidth;
+      const left = Math.round((cx - 1) * dpr);
+      const top = Math.round(a * dpr);
+      const rows = Math.round((b - a) * dpr);
+      const d = c.getContext("2d")!.getImageData(left, top, Math.max(1, Math.round(3 * dpr)), rows).data;
+      const w = Math.max(1, Math.round(3 * dpr));
+      const out: number[] = [];
+      for (let r = 0; r < rows; r++) {
+        let m = 0;
+        for (let k = 0; k < w; k++) m = Math.max(m, d[(r * w + k) * 4 + 3]);
+        out.push(m);
+      }
+      return out;
+    },
+    [x, y0, y1] as const,
+  );
+}
+
+test("the demo starts with three participants whose cursors wander, and one of them resting", async ({ page }) => {
+  await open(page, "?n=100");
+  const list = await run(page, (e) => e.getPresence().map((p) => `${p.kind}:${p.status}`));
+  expect(list.filter((k) => k.startsWith("human")).length).toBe(1);
+  expect(list.filter((k) => k.startsWith("agent")).length).toBe(2);
+  expect(list.filter((k) => k.endsWith("resting")).length).toBeGreaterThanOrEqual(1);
+  await expect(page.locator(".ic-presence")).toHaveCount(1);
+
+  /* The cursors move: positions sampled over a few seconds change, and they are seen mid glide. */
+  const first = await run(page, (e) => e.getCursorPositions());
+  let glided = false;
+  for (let i = 0; i < 60 && !glided; i++) {
+    glided = await run(page, (e) => e.isCursorGliding());
+    await sleep(50);
+  }
+  expect(glided).toBe(true);
+  await sleep(3000);
+  const later = await run(page, (e) => e.getCursorPositions());
+  const moved = Object.keys(first).filter((id) => later[id] && (later[id].x !== first[id].x || later[id].y !== first[id].y));
+  expect(moved.length).toBeGreaterThanOrEqual(1);
+  /* Still at least one resting, whoever it is now. */
+  expect(await run(page, (e) => e.getPresence().filter((p) => p.status === "resting").length)).toBeGreaterThanOrEqual(1);
+});
+
+test("a cursor glides to a new place over cursorGlideMs, and jumps with reduced motion", async ({ page }) => {
+  await open(page);
+  const { near } = await stage(page);
+  const target = await run(page, (e, id) => {
+    e.reconfigure({ cursorGlideMs: 600 });
+    const f = e.frames.find((x) => x.id === id)!;
+    e.setPresence([{ id: "mo", label: "Mo", kind: "agent", color: "#00c8c8", frameIds: [id], cursor: { x: f.x, y: f.y } }]);
+    const to = { x: f.x + f.w, y: f.y + f.h };
+    e.setPresence([{ id: "mo", label: "Mo", kind: "agent", color: "#00c8c8", frameIds: [id], cursor: to }]);
+    return to;
+  }, near);
+  await sleep(150);
+  const mid = await run(page, (e) => e.getCursorPositions().mo);
+  expect(mid.x).toBeLessThan(target.x);
+  expect(await run(page, (e) => e.isCursorGliding())).toBe(true);
+  await sleep(700);
+  expect(await run(page, (e) => e.getCursorPositions().mo)).toEqual(target);
+  expect(await run(page, (e) => e.isCursorGliding())).toBe(false);
+  /* Once it has arrived, the canvas draws nothing more. */
+  const draws = await run(page, (e) => e.stats().presenceDraws);
+  await sleep(400);
+  expect(await run(page, (e) => e.stats().presenceDraws)).toBe(draws);
+
+  const jumped = await run(page, (e) => {
+    e.reconfigure({ reducedMotion: true });
+    e.setPresence([{ id: "mo", label: "Mo", kind: "agent", color: "#00c8c8", cursor: { x: 10, y: 20 } }]);
+    return { at: e.getCursorPositions().mo, gliding: e.isCursorGliding() };
+  });
+  expect(jumped).toEqual({ at: { x: 10, y: 20 }, gliding: false });
+  await run(page, (e) => e.setPresence([]));
+});
+
+test("a resting participant is drawn dashed by default, and restingStyle switches it to faded or none", async ({ page }) => {
+  await open(page);
+  const { near } = await stage(page);
+  await run(page, (e, id) => e.setPresence([{ id: "lin", label: "Lin", kind: "human", color: "#ff00ff", frameIds: [id], status: "resting" }]), near);
+  await sleep(250);
+  expect(await run(page, (e) => e.getOptions().restingStyle)).toBe("dashed");
+  const r = (await run(page, (e, id) => e.frameRect(id), near))!;
+  const column = () => columnAlpha(page, r.x - 5, r.y + 10, r.y + r.h - 10);
+  const share = (a: number[], min: number) => a.filter((v) => v >= min).length / a.length;
+
+  /* Dashed: gaps in the line, and what is drawn is quieter than full strength. */
+  const dashed = await column();
+  expect(share(dashed, 40)).toBeGreaterThan(0.4);
+  expect(share(dashed, 40)).toBeLessThan(0.85);
+  expect(Math.max(...dashed)).toBeLessThan(200);
+
+  /* Faded: an unbroken line, still quieter. */
+  await run(page, (e) => e.reconfigure({ restingStyle: "faded" }));
+  await sleep(150);
+  const faded = await column();
+  expect(share(faded, 40)).toBeGreaterThan(0.95);
+  expect(Math.max(...faded)).toBeLessThan(160);
+
+  /* None: drawn like an active participant. */
+  await run(page, (e) => e.reconfigure({ restingStyle: "none" }));
+  await sleep(150);
+  const none = await column();
+  expect(share(none, 200)).toBeGreaterThan(0.95);
+
+  await run(page, (e) => {
+    e.reconfigure({ restingStyle: "dashed" });
+    e.setPresence([]);
+  });
 });
