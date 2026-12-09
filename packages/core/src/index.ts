@@ -25,8 +25,8 @@ export { attachInput, moveFrameByKey } from "./input.js";
 export type { InputOptions } from "./input.js";
 export { FOCUSABLE, announcePresence, connectCanvas, mountCanvas } from "./binding.js";
 export type { AnnouncePresenceOptions, CanvasConnection, CanvasParts, ConnectOptions, MountOptions, MountedCanvas } from "./binding.js";
-export { EDGE_INSET, PresenceLayer, chipText, diffPresence, edgePoint, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, presenceMessages, presenceNotes, rectsInView } from "./presence.js";
-export type { FollowReason, FrameLookup, FramesToCameraOptions, Participant, PresenceChange, PresenceChip, PresenceColors, PresenceCursor, PresenceEdge, PresenceFrame, PresenceLayout, PresenceMessageOptions, PresenceNote, PresenceOutline } from "./presence.js";
+export { EDGE_INSET, PresenceLayer, RESTING_STYLES, easeOut, glideAt, chipText, diffPresence, edgePoint, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, presenceMessages, presenceNotes, rectsInView } from "./presence.js";
+export type { CursorGlide, RestingStyle, FollowReason, FrameLookup, FramesToCameraOptions, Participant, PresenceChange, PresenceChip, PresenceColors, PresenceCursor, PresenceEdge, PresenceFrame, PresenceLayout, PresenceMessageOptions, PresenceNote, PresenceOutline } from "./presence.js";
 export type { FarColors } from "./far-renderer.js";
 
 export { autoProvider } from "./pictures/auto.js";

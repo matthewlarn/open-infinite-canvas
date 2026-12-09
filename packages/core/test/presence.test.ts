@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { announcePresence } from "../src/binding";
-import { diffPresence, edgePoint, EDGE_INSET, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, presenceMessages, rectsInView, type Participant } from "../src/presence";
+import { diffPresence, easeOut, glideAt, edgePoint, EDGE_INSET, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, presenceMessages, rectsInView, type Participant } from "../src/presence";
 import { keyAction } from "../src/keys";
 import { DEFAULT_KEYS } from "../src/types";
 import { mountedEngine, spec } from "./fakes";
@@ -358,5 +358,128 @@ describe("announcePresence", () => {
     expect(region.textContent).toBe("Scout, an agent, joined. Ada joined. Lin joined. And 1 more change.");
     stop();
     expect(region.textContent).toBe("");
+  });
+});
+
+describe("cursor glide", () => {
+  const scene = [spec("a", 0, 0), spec("b", 500, 0)];
+  /** An engine whose animation frames run only when `step` is called, at the time given, and a count of those asked for. */
+  function clocked(options: Parameters<typeof mountedEngine>[0] = {}) {
+    const made = mountedEngine({ reducedMotion: false, ...options }, scene);
+    let queue: FrameRequestCallback[] = [];
+    let asked = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (asked++, queue.push(cb)));
+    const step = (ms: number) => {
+      vi.spyOn(performance, "now").mockReturnValue(ms);
+      const run = queue;
+      queue = [];
+      for (const cb of run) cb(ms);
+    };
+    return { ...made, step, pending: () => queue.length, asked: () => asked };
+  }
+  const mo = (x: number, y: number, extra: Partial<Participant> = {}): Participant => ({ id: "mo", label: "Mo", kind: "agent", color: "red", cursor: { x, y }, ...extra });
+
+  it("eases out: fast at first, there at the end, and a glide of 0 ms has arrived", () => {
+    const g = { fromX: 0, fromY: 0, toX: 100, toY: 40, start: 1000, ms: 300 };
+    expect(glideAt(g, 1000)).toEqual({ x: 0, y: 0, done: false });
+    expect(glideAt(g, 1150)).toEqual({ x: 87.5, y: 35, done: false });
+    expect(glideAt(g, 1300)).toEqual({ x: 100, y: 40, done: true });
+    expect(glideAt({ ...g, ms: 0 }, 1000).done).toBe(true);
+    expect(easeOut(0.1)).toBeGreaterThan(0.1);
+    expect(easeOut(2)).toBe(1);
+  });
+
+  it("glides a changed cursor over cursorGlideMs, then asks for no more frames", () => {
+    const { engine, step, pending } = clocked();
+    const t0 = 5000;
+    step(t0);
+    engine.setPresence([mo(0, 0)]);
+    step(t0);
+    expect(engine.getCursorPositions()).toEqual({ mo: { x: 0, y: 0 } });
+    expect(engine.isCursorGliding()).toBe(false);
+    engine.setPresence([mo(200, 100)]);
+    expect(engine.isCursorGliding()).toBe(true);
+    step(t0 + 150);
+    expect(engine.getCursorPositions().mo).toEqual({ x: 175, y: 87.5 });
+    expect(pending()).toBeGreaterThan(0);
+    step(t0 + 300);
+    step(t0 + 316);
+    expect(engine.getCursorPositions().mo).toEqual({ x: 200, y: 100 });
+    expect(engine.isCursorGliding()).toBe(false);
+    expect(pending()).toBe(0);
+    vi.restoreAllMocks();
+  });
+
+  it("asks for no animation frame while nothing moves, cursors included", () => {
+    const { engine, step, pending, asked } = clocked();
+    step(1000);
+    engine.setPresence([mo(10, 10), rosa]);
+    step(1000);
+    step(1016);
+    expect(pending()).toBe(0);
+    const before = asked();
+    engine.setPresence([mo(10, 10), rosa]);
+    step(1100);
+    step(1200);
+    expect(pending()).toBe(0);
+    expect(asked() - before).toBeLessThanOrEqual(1);
+    vi.restoreAllMocks();
+  });
+
+  it("retargets from where the cursor is drawn, mid glide", () => {
+    const { engine, step } = clocked({ cursorGlideMs: 400 });
+    step(0);
+    engine.setPresence([mo(0, 0)]);
+    engine.setPresence([mo(400, 0)]);
+    step(200);
+    const mid = engine.getCursorPositions().mo.x;
+    engine.setPresence([mo(400, 400)]);
+    expect(engine.getCursorPositions().mo.x).toBeCloseTo(mid);
+    step(800);
+    expect(engine.getCursorPositions().mo).toEqual({ x: 400, y: 400 });
+    vi.restoreAllMocks();
+  });
+
+  it("jumps with reduced motion and with cursorGlideMs 0", () => {
+    for (const options of [{ reducedMotion: true }, { cursorGlideMs: 0 }]) {
+      const { engine } = clocked(options);
+      engine.setPresence([mo(0, 0)]);
+      engine.setPresence([mo(300, 30)]);
+      expect(engine.isCursorGliding()).toBe(false);
+      expect(engine.getCursorPositions().mo).toEqual({ x: 300, y: 30 });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stops a resting participant's cursor where it is, and glides on once they are back", () => {
+    const { engine, step } = clocked();
+    step(0);
+    engine.setPresence([mo(0, 0)]);
+    engine.setPresence([mo(100, 0, { status: "resting" })]);
+    expect(engine.isCursorGliding()).toBe(false);
+    expect(engine.getCursorPositions().mo).toEqual({ x: 0, y: 0 });
+    engine.setPresence([mo(100, 0)]);
+    expect(engine.isCursorGliding()).toBe(true);
+    step(1000);
+    expect(engine.getCursorPositions().mo).toEqual({ x: 100, y: 0 });
+    engine.setPresence([]);
+    expect(engine.getCursorPositions()).toEqual({});
+    vi.restoreAllMocks();
+  });
+
+  it("takes restingStyle and cursorGlideMs as options, at start and while running", () => {
+    const { engine } = mountedEngine({}, scene);
+    expect(engine.getOptions()).toMatchObject({ restingStyle: "dashed", cursorGlideMs: 300 });
+    engine.reconfigure({ restingStyle: "faded", cursorGlideMs: 120 });
+    expect(engine.getOptions()).toMatchObject({ restingStyle: "faded", cursorGlideMs: 120 });
+    engine.reconfigure({ restingStyle: "zigzag" as "none", cursorGlideMs: -5 });
+    expect(engine.getOptions()).toMatchObject({ restingStyle: "dashed", cursorGlideMs: 0 });
+    expect(mountedEngine({ restingStyle: "none" }).engine.getOptions().restingStyle).toBe("none");
+  });
+
+  it("gives a resting participant's cursor its own chip", () => {
+    const resting: Participant = { ...rosa, status: "resting", cursor: { x: 50, y: 50 } };
+    expect(layoutPresence([resting], frames, { x: 0, y: 0, z: 1 }, view).cursors[0].chip).toBe(true);
+    expect(layoutPresence([{ ...resting, status: "active" }], frames, { x: 0, y: 0, z: 1 }, view).cursors[0].chip).toBe(false);
   });
 });

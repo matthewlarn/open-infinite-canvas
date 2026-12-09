@@ -24,7 +24,7 @@ export type Participant = {
   frameIds?: readonly string[];
   /** Where the participant's pointer is, in world coordinates. */
   cursor?: { x: number; y: number };
-  /** `resting` is drawn quieter. Defaults to `active`. */
+  /** `resting` is drawn in the engine's `restingStyle`, and its cursor stops. Defaults to `active`. */
   status?: "active" | "resting";
   /** When the participant joined or last changed what they work on, in milliseconds since the epoch. The engine only passes it on. */
   since?: number;
@@ -183,6 +183,37 @@ export function normalisePresence(list: readonly Participant[] | null | undefine
   return out;
 }
 
+/* ------------------------------------------------------------ cursor glide */
+
+/** How a resting participant is drawn. `dashed`, the default, uses a dashed line at lower opacity. `faded` a solid one at lower opacity. `none` draws it like everyone else. Every style says "resting" on the chip. */
+export type RestingStyle = "dashed" | "faded" | "none";
+
+/** What each resting style does: the opacity of outlines and cursors, of chips, and the dash, if any. */
+export const RESTING_STYLES: Record<RestingStyle, { alpha: number; chipAlpha: number; dash: number[]; chipDash: number[] }> = {
+  dashed: { alpha: 0.55, chipAlpha: 0.7, dash: [6, 4], chipDash: [4, 3] },
+  faded: { alpha: 0.4, chipAlpha: 0.6, dash: [], chipDash: [] },
+  none: { alpha: 1, chipAlpha: 1, dash: [], chipDash: [] },
+};
+
+/** A cursor on its way from one world point to another. */
+export type CursorGlide = { fromX: number; fromY: number; toX: number; toY: number; start: number; ms: number };
+
+/** Ease out: fast at first, slow at the end. Pure. */
+export const easeOut = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+
+/**
+ * Where a gliding cursor is at time `now`, and whether it has arrived. A glide of 0 ms has always arrived. Pure.
+ *
+ * @example
+ * glideAt({ fromX: 0, fromY: 0, toX: 100, toY: 0, start: 0, ms: 300 }, 150) // { x: 87.5, y: 0, done: false }
+ */
+export function glideAt(g: CursorGlide, now: number): { x: number; y: number; done: boolean } {
+  const t = g.ms > 0 ? (now - g.start) / g.ms : 1;
+  if (t >= 1) return { x: g.toX, y: g.toY, done: true };
+  const e = easeOut(t);
+  return { x: g.fromX + (g.toX - g.fromX) * e, y: g.fromY + (g.toY - g.fromY) * e, done: false };
+}
+
 /* ----------------------------------------------------------------- layout */
 
 /** An outline round one frame, in screen pixels. `ring` counts the participants already drawn round that frame. */
@@ -191,7 +222,7 @@ export type PresenceOutline = { participant: Participant; frameId: string; x: nu
 export type PresenceChip = { participant: Participant; frameId: string; x: number; y: number; slot: number };
 /** A participant who is out of view, pinned to the nearest edge. `angle` points from the centre of the view toward them, in radians. */
 export type PresenceEdge = { participant: Participant; x: number; y: number; angle: number };
-/** A cursor in view, in screen pixels. `chip` is true when the participant has no chip on a frame, so the cursor carries the label. */
+/** A cursor in view, in screen pixels. `chip` is true when the cursor carries the label: when the participant has no chip on a frame in view, or is resting. */
 export type PresenceCursor = { participant: Participant; x: number; y: number; chip: boolean };
 
 /** Everything the presence layer draws for one camera. */
@@ -242,7 +273,7 @@ export function layoutPresence(participants: readonly Participant[], frames: Fra
       const sy = p.cursor.y * cam.z + cam.y;
       if (sx >= 0 && sy >= 0 && sx <= viewport.w && sy <= viewport.h) {
         cursorShown = true;
-        out.cursors.push({ participant: p, x: sx, y: sy, chip: chipOn === null });
+        out.cursors.push({ participant: p, x: sx, y: sy, chip: chipOn === null || p.status === "resting" });
       }
     }
     if (chipOn !== null || cursorShown) continue;
@@ -340,8 +371,12 @@ export class PresenceLayer {
     return c;
   }
 
+  /** How resting participants are drawn. Set by the engine from its `restingStyle` option. */
+  resting: RestingStyle = "dashed";
+
   draw(layout: PresenceLayout, colors: PresenceColors) {
     const { ctx, dpr } = this;
+    const rs = RESTING_STYLES[this.resting];
     this.draws++;
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -352,10 +387,10 @@ export class PresenceLayer {
     for (const o of layout.outlines) {
       const quiet = o.participant.status === "resting";
       const gap = OUTLINE_GAP + o.ring * RING_STEP;
-      ctx.globalAlpha = quiet ? 0.55 : 1;
+      ctx.globalAlpha = quiet ? rs.alpha : 1;
       ctx.strokeStyle = this.color(o.participant.color);
-      ctx.lineWidth = quiet ? 1.5 : 2;
-      ctx.setLineDash(quiet ? [6, 4] : []);
+      ctx.lineWidth = quiet && rs.dash.length ? 1.5 : 2;
+      ctx.setLineDash(quiet ? rs.dash : []);
       ctx.strokeRect(o.x - gap, o.y - gap, o.w + gap * 2, o.h + gap * 2);
     }
     ctx.setLineDash([]);
@@ -403,13 +438,14 @@ export class PresenceLayer {
   private chip(p: Participant, text: string, x: number, y: number, colors: PresenceColors, arrow?: number) {
     const ctx = this.ctx!;
     const quiet = p.status === "resting";
+    const rs = RESTING_STYLES[this.resting];
     const colour = this.color(p.color);
     const w = this.chipWidth(text) + (arrow === undefined ? 0 : 14);
-    ctx.globalAlpha = quiet ? 0.7 : 1;
+    ctx.globalAlpha = quiet ? rs.chipAlpha : 1;
     ctx.fillStyle = colors.surface;
     ctx.strokeStyle = colour;
     ctx.lineWidth = 2;
-    ctx.setLineDash(quiet ? [4, 3] : []);
+    ctx.setLineDash(quiet ? rs.chipDash : []);
     roundRect(ctx, x, y, w, CHIP_H, 6);
     ctx.fill();
     ctx.stroke();
@@ -438,7 +474,7 @@ export class PresenceLayer {
 
   private cursor(p: Participant, x: number, y: number, colors: PresenceColors, label: boolean) {
     const ctx = this.ctx!;
-    ctx.globalAlpha = p.status === "resting" ? 0.55 : 1;
+    ctx.globalAlpha = p.status === "resting" ? RESTING_STYLES[this.resting].alpha : 1;
     /* An arrow pointer, filled with the participant's colour, with a rim in the chip colour so it reads on any screen. */
     ctx.beginPath();
     ctx.moveTo(x, y);

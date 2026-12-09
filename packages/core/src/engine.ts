@@ -6,7 +6,7 @@ import { autoProvider } from "./pictures/auto.js";
 import { loadScreenshot } from "./pictures/screenshot.js";
 import { PLAIN_MEMORY, type CaptureTimings, type Picture, type PictureProvider } from "./pictures/types.js";
 import { neighbourIndex, type Direction } from "./layout.js";
-import { PresenceLayer, diffPresence, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, type FollowReason, type Participant, type PresenceChange } from "./presence.js";
+import { PresenceLayer, diffPresence, glideAt, type CursorGlide, type RestingStyle, followCamera, framesToCamera, layoutPresence, normalisePresence, pointCamera, type FollowReason, type Participant, type PresenceChange } from "./presence.js";
 import { GridIndex } from "./spatial.js";
 import { DEFAULT_INPUT, DEFAULT_KEYS, DEFAULT_LOD, type Camera, type FrameSpec, type InputConfig, type InputPatch, type KeyAction, type KeyMap, type LodConfig, type Rect, type Tier, type Tool } from "./types.js";
 
@@ -136,6 +136,17 @@ export type EngineOptions = {
    * as it lands. Needs `warmup` and `farLayer`, and applies when frames are set.
    */
   reveal?: "preloader" | "progressive";
+  /**
+   * How long a presence cursor takes to glide to a new position, in milliseconds, easing out. Defaults to 300. 0, or
+   * reduced motion, makes it jump. The engine asks for animation frames only while a cursor is gliding.
+   */
+  cursorGlideMs?: number;
+  /**
+   * How a resting participant is drawn. `dashed`, the default, draws a dashed line at lower opacity. `faded` a solid
+   * one at lower opacity. `none` draws them like everyone else. Every style says "resting" on the chip, and a
+   * resting participant's cursor stops where it is.
+   */
+  restingStyle?: RestingStyle;
 };
 
 /**
@@ -165,6 +176,8 @@ export type EngineSettings = {
   farZoomSlack: number;
   contentVisibility: boolean;
   reveal: "preloader" | "progressive";
+  cursorGlideMs: number;
+  restingStyle: RestingStyle;
 };
 
 /** Counters for tuning budgets and for benchmarks. Not needed to use the canvas. */
@@ -240,7 +253,7 @@ export class CanvasEngine {
   private viewport: HTMLElement | null = null;
   private world: HTMLElement | null = null;
   private provider: PictureProvider;
-  private opts: Required<Pick<EngineOptions, "willChange" | "warmup" | "origin" | "minZoom" | "maxZoom" | "maxPixelRatio" | "farLayer" | "pictureSmoothing" | "farZoomSlack" | "contentVisibility" | "reveal">>;
+  private opts: Required<Pick<EngineOptions, "willChange" | "warmup" | "origin" | "minZoom" | "maxZoom" | "maxPixelRatio" | "farLayer" | "pictureSmoothing" | "farZoomSlack" | "contentVisibility" | "reveal" | "cursorGlideMs" | "restingStyle">>;
   private lod: LodScheduler<EngineFrame>;
   private reduced = false;
   private motionQuery: MediaQueryList | null = null;
@@ -325,6 +338,10 @@ export class CanvasEngine {
   private followId: string | null = null;
   private followRaf = 0;
   private followListeners = new Set<(id: string | null, reason: FollowReason) => void>();
+  /** Where each participant's cursor is drawn, in world coordinates. It trails the host's cursor while it glides. */
+  private cursorShown = new Map<string, { x: number; y: number }>();
+  /** The cursors gliding right now. While it is not empty the engine asks for animation frames, and not otherwise. */
+  private glides = new Map<string, CursorGlide>();
 
   private captureMs: number[] = [];
   private captureParts = { serialize: 0, decode: 0, draw: 0, svg: 0 };
@@ -348,6 +365,8 @@ export class CanvasEngine {
       farZoomSlack: Math.max(1.01, options.farZoomSlack ?? FAR_ZOOM_SLACK),
       contentVisibility: options.contentVisibility ?? true,
       reveal: options.reveal ?? "progressive",
+      cursorGlideMs: Math.max(0, options.cursorGlideMs ?? 300),
+      restingStyle: restingStyleOf(options.restingStyle),
     };
     this.followSystemMotion(options.reducedMotion);
     this.lod = new LodScheduler(this.cfg, this.frames, {
@@ -473,6 +492,12 @@ export class CanvasEngine {
     }
     /* Read the next time frames are set. A first view already under way carries on. */
     if (patch.reveal !== undefined) this.opts.reveal = patch.reveal;
+    if (patch.cursorGlideMs !== undefined && Number.isFinite(patch.cursorGlideMs)) this.opts.cursorGlideMs = Math.max(0, patch.cursorGlideMs);
+    if (patch.restingStyle !== undefined && restingStyleOf(patch.restingStyle) !== this.opts.restingStyle) {
+      this.opts.restingStyle = restingStyleOf(patch.restingStyle);
+      this.presenceDirty = true;
+      this.invalidate();
+    }
     if (patch.farZoomSlack !== undefined) this.opts.farZoomSlack = Math.max(1.01, patch.farZoomSlack);
     if (patch.contentVisibility !== undefined) {
       this.opts.contentVisibility = patch.contentVisibility;
@@ -500,6 +525,8 @@ export class CanvasEngine {
       farZoomSlack: this.opts.farZoomSlack,
       contentVisibility: this.opts.contentVisibility,
       reveal: this.opts.reveal,
+      cursorGlideMs: this.opts.cursorGlideMs,
+      restingStyle: this.opts.restingStyle,
     };
   }
 
@@ -557,6 +584,8 @@ export class CanvasEngine {
     this.presenceListeners.clear();
     this.followListeners.clear();
     cancelAnimationFrame(this.followRaf);
+    this.glides.clear();
+    this.cursorShown.clear();
     this.dropPresenceLayer();
     for (const f of this.frames) {
       f.tiny?.bitmap.close();
@@ -1051,6 +1080,7 @@ export class CanvasEngine {
       this.far.canvas.style.transform = `translate(${fx + o * (1 - k)}px, ${fy + o * (1 - k)}px) scale(${k})`;
     }
 
+    if (this.glides.size) this.stepCursors();
     if (this.presenceLayer) this.drawPresence();
 
     if (loading && this.firstViewComplete()) this.finishLoading(t0);
@@ -1059,7 +1089,7 @@ export class CanvasEngine {
     this.tickMs.sum += dt;
     this.tickMs.n++;
     if (dt > this.tickMs.max) this.tickMs.max = dt;
-    if (more || idle || loading || this.zoomGoal) this.invalidate();
+    if (more || idle || loading || this.zoomGoal || this.glides.size) this.invalidate();
     else this.lastFrameAt = 0;
   }
 
@@ -1702,6 +1732,7 @@ export class CanvasEngine {
     const next = normalisePresence(participants);
     const change = diffPresence(this.presence, next);
     if (!next.length && !this.presence.length) return;
+    this.updateCursors(next);
     this.presence = next;
     if (next.length) this.ensurePresenceLayer();
     else this.dropPresenceLayer();
@@ -1715,6 +1746,67 @@ export class CanvasEngine {
       const list = this.getPresence();
       for (const cb of this.presenceListeners) cb(list, change);
     }
+  }
+
+  /**
+   * Starts, moves or stops cursor glides for a new presence list. A changed cursor glides from where it is drawn now,
+   * even from the middle of another glide. A new cursor appears in place. A resting participant's cursor stops where
+   * it is drawn, and glides on from there once they are active again. Reduced motion, or a glide of 0 ms, jumps.
+   */
+  private updateCursors(next: Participant[]) {
+    const now = performance.now();
+    const ms = this.reduced ? 0 : this.opts.cursorGlideMs;
+    const seen = new Set<string>();
+    for (const p of next) {
+      if (!p.cursor) continue;
+      seen.add(p.id);
+      const shown = this.cursorNow(p.id, now);
+      if (!shown) {
+        this.cursorShown.set(p.id, { ...p.cursor });
+        continue;
+      }
+      if (p.status === "resting") {
+        this.cursorShown.set(p.id, shown);
+        this.glides.delete(p.id);
+        continue;
+      }
+      const g = this.glides.get(p.id);
+      const goal = g ? { x: g.toX, y: g.toY } : shown;
+      if (goal.x === p.cursor.x && goal.y === p.cursor.y) continue;
+      if (ms <= 0) {
+        this.cursorShown.set(p.id, { ...p.cursor });
+        this.glides.delete(p.id);
+        continue;
+      }
+      this.cursorShown.set(p.id, shown);
+      this.glides.set(p.id, { fromX: shown.x, fromY: shown.y, toX: p.cursor.x, toY: p.cursor.y, start: now, ms });
+    }
+    for (const id of [...this.cursorShown.keys()]) {
+      if (seen.has(id)) continue;
+      this.cursorShown.delete(id);
+      this.glides.delete(id);
+    }
+  }
+
+  /** Where a participant's cursor is drawn at `now`, in world coordinates, or undefined if it has none. */
+  private cursorNow(id: string, now: number): { x: number; y: number } | undefined {
+    const g = this.glides.get(id);
+    if (!g) return this.cursorShown.get(id);
+    const at = glideAt(g, now);
+    return { x: at.x, y: at.y };
+  }
+
+  /** Where every cursor is drawn now, in world coordinates. For tests and overlays. */
+  getCursorPositions(): Record<string, { x: number; y: number }> {
+    const now = performance.now();
+    const out: Record<string, { x: number; y: number }> = {};
+    for (const id of this.cursorShown.keys()) out[id] = this.cursorNow(id, now)!;
+    return out;
+  }
+
+  /** True while at least one presence cursor is gliding. Animation frames are asked for only then. */
+  isCursorGliding(): boolean {
+    return this.glides.size > 0;
   }
 
   /** The presence list in force, as copies. Empty when there is none. */
@@ -1840,6 +1932,17 @@ export class CanvasEngine {
     this.presenceCam = null;
   }
 
+  /** Moves gliding cursors on. The presence layer is drawn again on every frame until they arrive. */
+  private stepCursors() {
+    const now = performance.now();
+    for (const [id, g] of this.glides) {
+      const at = glideAt(g, this.reduced ? Infinity : now);
+      this.cursorShown.set(id, { x: at.x, y: at.y });
+      if (at.done) this.glides.delete(id);
+    }
+    this.presenceDirty = true;
+  }
+
   private dropPresenceLayer() {
     this.presenceLayer?.canvas.remove();
     this.presenceLayer = null;
@@ -1850,12 +1953,20 @@ export class CanvasEngine {
   private drawPresence() {
     const layer = this.presenceLayer!;
     const { cam } = this;
+
     const last = this.presenceCam;
     if (!this.presenceDirty && last && last.x === cam.x && last.y === cam.y && last.z === cam.z) return;
     this.presenceDirty = false;
     this.presenceCam = { ...cam };
     const colors = this.far?.colors;
-    layer.draw(layoutPresence(this.presence, (id) => this.byId.get(id), cam, { w: this.vw, h: this.vh }), { surface: colors?.surface ?? "#ffffff", label: colors?.label ?? "#1f1f1c" });
+    layer.resting = this.opts.restingStyle;
+    const shown = this.cursorShown.size
+      ? this.presence.map((p) => {
+          const c = p.cursor && this.cursorShown.get(p.id);
+          return c && (c.x !== p.cursor!.x || c.y !== p.cursor!.y) ? { ...p, cursor: c } : p;
+        })
+      : this.presence;
+    layer.draw(layoutPresence(shown, (id) => this.byId.get(id), cam, { w: this.vw, h: this.vh }), { surface: colors?.surface ?? "#ffffff", label: colors?.label ?? "#1f1f1c" });
     this.presenceDraws++;
   }
 
@@ -1989,6 +2100,11 @@ export class CanvasEngine {
     this.farDraws = 0;
     this.presenceDraws = 0;
   }
+}
+
+/** A known resting style, or the default. */
+function restingStyleOf(v: unknown): RestingStyle {
+  return v === "faded" || v === "none" ? v : "dashed";
 }
 
 /** Frees the bitmaps of a set of sizes. */
