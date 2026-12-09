@@ -185,7 +185,8 @@ test("follow glides to the participant's frames, keeps up when they move, and st
   await sleep(800);
   expect(await inView(near)).toBe(true);
 
-  /* A drag on empty canvas stops it at once. */
+  /* A drag on empty canvas stops it at once. No glide after the drag, so the camera is still once it ends. */
+  await run(page, (e) => e.reconfigure({ input: { inertia: false } }));
   const vp = await page.locator(".ic-viewport").boundingBox();
   const empty = await run(page, (e) => {
     const v = e.getViewport();
@@ -199,8 +200,8 @@ test("follow glides to the participant's frames, keeps up when they move, and st
   expect(await run(page, (e) => e.getFollowing())).toBeNull();
   expect(await page.evaluate(() => (window as unknown as { __follow: string[] }).__follow)).toEqual(["scout:follow", "null:user"]);
 
-  /* Nothing pulls the camera back after that, once the drag's own glide has run out. */
-  await sleep(800);
+  /* Nothing pulls the camera back after that. */
+  await sleep(300);
   const after = await run(page, (e) => e.getCamera());
   await run(page, (e, id) => e.setPresence([{ id: "scout", label: "Scout", kind: "agent", color: "#ff00ff", frameIds: [id] }]), far);
   await sleep(600);
