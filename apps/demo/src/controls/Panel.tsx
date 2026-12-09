@@ -277,8 +277,8 @@ export function Panel({ id, open, settings: s, set, actions, stats, benchmark, f
       <Section title="Presence" summary={s.presence.count ? `${s.presence.count} at work` : "Off"}>
         <p className="help">Simulated people and agents wander across the screens. A real host passes presence from its own server. This draws it, it does not send it.</p>
         <Range name="presenceCount" label="People and agents" value={s.presence.count} min={0} max={5} step={1} format={(v) => (v === 0 ? "Off" : String(v))} onChange={(v) => set("presence", "count", v)} help="Off gives the engine no presence, so it draws nothing and keeps nothing." />
-        <Choice name="presenceMix" label="Who" value={s.presence.mix} options={[["mixed", "People and agents in turn"], ["humans", "People only"], ["agents", "Agents only"]]} onChange={(v) => set("presence", "mix", v)} help="People get a round badge, agents a diamond." />
-        <Range name="presenceEvery" label="Move every" value={s.presence.every} min={1} max={10} step={1} format={(v) => `${v} s`} onChange={(v) => set("presence", "every", v)} />
+        <Choice name="presenceMix" label="Who" value={s.presence.mix} options={[["mixed", "People and agents in turn"], ["humans", "People only"], ["agents", "Agents only"]]} onChange={(v) => set("presence", "mix", v)} help="People get a round badge, agents a diamond. Mixed is a person, then two agents." />
+        <Range name="presenceEvery" label="Move to another screen every" value={s.presence.every} min={1} max={10} step={1} format={(v) => `${v} s`} onChange={(v) => set("presence", "every", v)} />
         <div className="field">
           <label htmlFor={`${id}-follow`}>Follow</label>
           <select
@@ -303,7 +303,19 @@ export function Panel({ id, open, settings: s, set, actions, stats, benchmark, f
             {presence.note}
           </p>
         </div>
-        <Toggle name="presenceResting" label="Every second one is resting" checked={s.presence.resting} onChange={(v) => set("presence", "resting", v)} help="Resting is drawn quieter, with a dashed line, and the chip says so." />
+        <Choice
+          name="restingStyle"
+          label="Resting style"
+          value={s.presence.restingStyle}
+          options={[
+            ["dashed", "Dashed and quieter"],
+            ["faded", "Faded, solid line"],
+            ["none", "Like everyone else"],
+          ]}
+          onChange={(v) => set("presence", "restingStyle", v)}
+          help="One participant is always resting, and who it is changes every few moves. Their cursor stops, and the chip says resting in every style."
+        />
+        <Range name="cursorGlideMs" label="Cursor glide" value={s.presence.cursorGlideMs} min={0} max={1000} step={50} format={ms} onChange={(v) => set("presence", "cursorGlideMs", v)} help="How long a cursor takes to reach a new place. 0, or reduced motion, jumps." />
         <Toggle name="presenceCursors" label="Show cursors" checked={s.presence.cursors} onChange={(v) => set("presence", "cursors", v)} />
         <Toggle name="presenceAnnounce" label="Announce changes to screen readers" checked={s.presence.announce} onChange={(v) => set("presence", "announce", v)} help="Joins, leaves and who is working on what, at most once every two seconds." />
         <Toggle name="presenceDebug" label="Show presence as data" checked={s.presence.debug} onChange={(v) => set("presence", "debug", v)} />

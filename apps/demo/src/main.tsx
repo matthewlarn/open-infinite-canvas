@@ -184,11 +184,13 @@ function App() {
   /* Presence. The simulation runs only while the count is above 0. With 0 the engine is given an empty list once and
      never draws presence. */
   const [participants, setParticipants] = useState<Participant[]>([]);
-  const presenceKey = JSON.stringify(settings.presence);
+  /* Only what the simulation reads restarts it. The resting style and the glide are engine options. */
+  const { count: pCount, mix: pMix, every: pEvery, cursors: pCursors } = settings.presence;
+  const presenceKey = JSON.stringify({ count: pCount, mix: pMix, every: pEvery, cursors: pCursors });
   const presenceFrames = engine ? frames : null;
   useEffect(() => {
     if (!engine || !presenceFrames) return;
-    const p = JSON.parse(presenceKey) as Settings["presence"];
+    const p = JSON.parse(presenceKey) as Pick<Settings["presence"], "count" | "mix" | "every" | "cursors">;
     if (!p.count) {
       setParticipants([]);
       return;
