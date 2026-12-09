@@ -128,16 +128,17 @@ Screenshot files come from `pnpm demo:shots`. It builds the demo and saves one P
 
 ### Presence
 
-Simulated people and agents wander across the screens on a timer, the way volunteers and agents would work through the tool library. The simulation lives in the demo (`apps/demo/src/controls/presence-sim.ts`). The library only draws what it is given. See [presence.md](presence.md).
+Presence is on in the demo, with three participants: one person and two agents. Their cursors travel to a neighbouring screen, pause there to read, drift a little and move on, and the engine glides each cursor to where it is told. One of them is always resting, with a still cursor and a dashed outline, and who it is changes every few moves. A host that sets no presence gets none: this is the demo's simulation, not an engine default. The simulation lives in the demo (`apps/demo/src/controls/presence-sim.ts`). The library only draws what it is given. See [presence.md](presence.md).
 
 | Control | Range | Maps to |
 |---|---|---|
-| People and agents | Off, or 1 to 5 | How many participants the demo passes to the `presence` prop. Off passes an empty list, so the engine draws nothing and makes no layer. |
-| Who | People and agents in turn, people only, or agents only | `kind` on each participant. People are Rosa Delgado, Kenji Mori, Amara Okafor, Tomás Ruiz and Priya Nair. Agents go by the callsigns Scout, Ledger, Sweep, Relay and Bramble. |
-| Move every | 1 to 10 seconds | How often each participant steps to a neighbouring screen. Now and then one takes on a second screen. |
+| People and agents | Off, or 1 to 5. Defaults to 3. | How many participants the demo passes to the `presence` prop. Off passes an empty list, so the engine draws nothing and makes no layer. |
+| Who | A person then two agents, people only, or agents only | `kind` on each participant. People are Rosa Delgado, Kenji Mori, Amara Okafor, Tomás Ruiz and Priya Nair. Agents go by the callsigns Scout, Ledger, Sweep, Relay and Bramble. |
+| Move to another screen every | 1 to 10 seconds | How often each participant travels to a neighbouring screen. In between they pause to read and drift. Now and then one takes on a second screen. |
 | Follow | Nobody, or a participant | `engine.follow(id)`. It goes back to Nobody when a pan or zoom by hand stops following, and a note says why. |
-| Every second one is resting | On or off | `status: "resting"` on every second participant. Resting ones stay put. |
-| Show cursors | On or off | `cursor` on each participant that is not resting |
+| Resting style | Dashed and quieter, faded, or like everyone else | `restingStyle`. One participant is always resting, from two participants up. |
+| Cursor glide | 0 to 1000 ms | `cursorGlideMs` |
+| Show cursors | On or off | `cursor` on each participant |
 | Announce changes to screen readers | On or off | The `announcePresence` prop |
 | Show presence as data | On or off | The presence list as JSON, the number of presence drawings and who is followed |
 
@@ -176,7 +177,7 @@ The camera moves once per animation frame. The panel then shows frames a second,
 
 ## Tests
 
-`bench/tests/presence.spec.ts` drives the Presence group: the simulation, the Follow selector, the P key, resting, the live region and the debug view.
+`bench/tests/presence.spec.ts` drives the Presence group: the simulation, the Follow selector, the P key, the resting style, the live region, the debug view, and the cursors moving over time.
 
 `bench/tests/controls.spec.ts` opens the panel, changes settings in every group, and checks that `engine.getOptions()` reports them. It also checks the wheel, the arrow key step, the overlay, the stats, the benchmark, saving and reloading, presets and Reset. It runs with `pnpm test:e2e`.
 
